@@ -1,3 +1,9 @@
+## [0.2.0](https://github.com/cayubweeums/ha-ringconn/compare/v0.1.2...v0.2.0) (2026-12-24)
+
+### Features
+
+* add measure-and-sync and fix last_sync timestamp ([6ca1406](https://github.com/cayubweeums/ha-ringconn/commit/6ca1406708e292241b24b964a8ed4e5592326248))
+
 ## [0.1.2](https://github.com/cayubweeums/ha-ringconn/compare/v0.1.1...v0.1.2) (2026-12-24)
 
 ### Bug Fixes
