@@ -22,7 +22,7 @@ Not on the wire, so not published as ring sensors:
 
 History page ACKs are destructive. This integration persists each page before ACK. It never sends history-clear, factory, or OTA commands.
 
-Each sync starts notifications, then pairs the ring the same way as the local proof (`pair()` after notify, including through Home Assistant Bluetooth wrappers).
+Each sync bonds the ring first (`pair()` through Home Assistant Bluetooth wrappers), then enables notifications. The CCCD write that starts notifications needs that bond; enabling notify first returns Insufficient authentication.
 
 ## Install (Home Assistant Marketplace)
 

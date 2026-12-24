@@ -76,10 +76,12 @@ class RingConnSession:
             return None
 
     async def run(self) -> dict[str, Any]:
-        await self._client.start_notify(NOTIFY_UUID, self._on_notify)
         paired = await pair_ble_client(self._client)
+        if not paired:
+            raise RuntimeError("RingConn LE bond failed")
         if self._capture.enabled:
             _LOGGER.info("pair attempted ok=%s", paired)
+        await self._client.start_notify(NOTIFY_UUID, self._on_notify)
 
         firmware = await self._read_firmware()
         await self._write(command_frame(CMD_AUTH_CHALLENGE))

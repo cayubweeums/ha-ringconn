@@ -1,8 +1,10 @@
-"""Session run: pair after notify, debug frames, unknown opcodes."""
+"""Session run: bond before notify, debug frames, unknown opcodes."""
 
 from __future__ import annotations
 
 import asyncio
+
+import pytest
 
 from conftest import load_module
 
@@ -16,18 +18,23 @@ def _xor_frame(body: bytes) -> bytes:
 
 
 class FakeRing:
-    def __init__(self, *, inject_unknown: bool = False) -> None:
+    def __init__(self, *, inject_unknown: bool = False, pair_ok: bool = True) -> None:
         self.order: list[str] = []
         self._cb = None
         self.inject_unknown = inject_unknown
+        self.pair_ok = pair_ok
         self.writes: list[bytes] = []
 
     async def start_notify(self, _uuid, callback) -> None:
+        if "pair" not in self.order:
+            raise RuntimeError("Insufficient authentication")
         self.order.append("start_notify")
         self._cb = callback
 
     async def pair(self) -> None:
         self.order.append("pair")
+        if not self.pair_ok:
+            raise RuntimeError("pair failed")
 
     async def read_gatt_char(self, _uuid):
         return b"FR05.008"
@@ -58,17 +65,28 @@ class FakeRing:
             self._cb(0, bytearray(bytes.fromhex("82ff007d")))
 
 
-def test_session_pairs_after_notify_like_local_proof() -> None:
+def test_session_bonds_before_notify_like_local_proof() -> None:
     ring = FakeRing()
     stored: list[bytes] = []
     sess = session_mod.RingConnSession(
         ring, address="F8:79:99:25:12:3C", persist_page=stored.append
     )
     result = asyncio.run(sess.run())
-    assert ring.order[0] == "start_notify"
-    assert ring.order[1] == "pair"
+    assert ring.order[0] == "pair"
+    assert ring.order[1] == "start_notify"
     assert result["firmware"] == "FR05.008"
     assert result["battery"] == 84
+    assert result["paired"] is True
+
+
+def test_session_does_not_enable_notify_when_bond_fails() -> None:
+    ring = FakeRing(pair_ok=False)
+    sess = session_mod.RingConnSession(
+        ring, address="F8:79:99:25:12:3C", persist_page=lambda _page: None
+    )
+    with pytest.raises(RuntimeError, match="LE bond failed"):
+        asyncio.run(sess.run())
+    assert "start_notify" not in ring.order
 
 
 def test_session_debug_off_does_not_keep_frame_log() -> None:

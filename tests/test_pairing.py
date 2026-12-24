@@ -1,4 +1,4 @@
-"""HA pairing must match the local session: notify, then pair, walking wrappers."""
+"""HA pairing walks Bleak wrappers and calls pair() on the backend that exposes it."""
 
 from __future__ import annotations
 
