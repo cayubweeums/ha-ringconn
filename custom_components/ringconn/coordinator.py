@@ -24,6 +24,29 @@ _LOGGER = logging.getLogger(__name__)
 _STORE_VERSION = 1
 
 
+def _connectable_ble_device(hass: HomeAssistant, address: str):
+    """Return the BLE device from the strongest connectable scanner that heard it."""
+    rows = bluetooth.async_scanner_devices_by_address(
+        hass, address, connectable=True
+    )
+    if not rows:
+        return None, None, None
+
+    def _rssi(row: Any) -> int:
+        adv = getattr(row, "advertisement", None)
+        value = getattr(adv, "rssi", None)
+        if value is None:
+            value = getattr(getattr(row, "ble_device", None), "rssi", None)
+        return -999 if value is None else int(value)
+
+    best = max(rows, key=_rssi)
+    ble_device = getattr(best, "ble_device", None)
+    scanner = getattr(best, "scanner", None)
+    source = getattr(scanner, "source", None) or getattr(ble_device, "source", None)
+    rssi = _rssi(best)
+    return ble_device, source, None if ble_device is None or rssi == -999 else rssi
+
+
 class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def __init__(
         self,
@@ -71,16 +94,12 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_update_data(self) -> dict[str, Any]:
         await self._load_store()
-        ble_device = bluetooth.async_ble_device_from_address(
-            self.hass, self.address, connectable=True
-        )
+        ble_device, source, rssi = _connectable_ble_device(self.hass, self.address)
         if ble_device is None:
             err = UpdateFailed(
                 f"RingConn {self.address} not seen by any connectable Bluetooth adapter/proxy"
             )
             return self._soft_fail(err)
-        rssi = getattr(ble_device, "rssi", None)
-        source = getattr(ble_device, "source", None)
         if rssi is not None and int(rssi) < MIN_CONNECT_RSSI:
             err = UpdateFailed(
                 f"RingConn {self.address} RSSI {rssi} dBm below {MIN_CONNECT_RSSI}"
@@ -94,9 +113,9 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ble_device,
                 self.device_name or self.address,
                 max_attempts=3,
-                ble_device_callback=lambda: bluetooth.async_ble_device_from_address(
-                    self.hass, self.address, connectable=True
-                ),
+                ble_device_callback=lambda: _connectable_ble_device(
+                    self.hass, self.address
+                )[0],
             )
             session = RingConnSession(
                 client,
