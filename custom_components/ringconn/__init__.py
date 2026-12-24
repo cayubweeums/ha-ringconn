@@ -21,10 +21,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: RingConnConfigEntry) -> 
         name=entry.data.get("name") or entry.title,
         debug=coordinator_debug_flag(entry.options),
     )
-    await coordinator.async_config_entry_first_refresh()
+    # Finish setup before the GATT session so the config flow cannot spin on BLE.
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    hass.async_create_task(coordinator.async_refresh())
     return True
 
 

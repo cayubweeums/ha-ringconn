@@ -18,6 +18,7 @@ from .const import DEFAULT_SCAN_INTERVAL_MIN, DOMAIN, MIN_CONNECT_RSSI, VALIDATE
 from .debug import FrameCapture, debug_enabled
 from .protocol import generation_from_firmware
 from .session import RingConnSession
+from .snapshot import failure_snapshot
 
 _LOGGER = logging.getLogger(__name__)
 _STORE_VERSION = 1
@@ -61,15 +62,12 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pages.append(page.hex())
 
     def _soft_fail(self, err: Exception) -> dict[str, Any]:
-        prior = dict(self.data or {})
-        if self.debug:
-            prior.update(
-                {
-                    "debug_sync_ok": False,
-                    "debug_last_error": str(err),
-                }
-            )
-        return prior
+        _LOGGER.warning(
+            "soft-fail sync for %s: %s",
+            self.address,
+            err,
+        )
+        return failure_snapshot(self.data, err, debug=self.debug)
 
     async def _async_update_data(self) -> dict[str, Any]:
         await self._load_store()
@@ -80,18 +78,14 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             err = UpdateFailed(
                 f"RingConn {self.address} not seen by any connectable Bluetooth adapter/proxy"
             )
-            if self.data:
-                return self._soft_fail(err)
-            raise err
+            return self._soft_fail(err)
         rssi = getattr(ble_device, "rssi", None)
         source = getattr(ble_device, "source", None)
         if rssi is not None and int(rssi) < MIN_CONNECT_RSSI:
             err = UpdateFailed(
                 f"RingConn {self.address} RSSI {rssi} dBm below {MIN_CONNECT_RSSI}"
             )
-            if self.data:
-                return self._soft_fail(err)
-            raise err
+            return self._soft_fail(err)
         client = None
         capture = FrameCapture(enabled=self.debug)
         try:
@@ -110,12 +104,16 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 persist_page=self._persist_page,
                 capture=capture,
             )
+            _LOGGER.info(
+                "connect %s source=%s rssi=%s",
+                self.address,
+                source,
+                rssi,
+            )
             metrics = await session.run()
-        except Exception as err:  # noqa: BLE001 - keep last-good metrics on BLE failure
+        except Exception as err:  # noqa: BLE001 - keep setup loaded on first BLE failure
             self.last_capture = capture
-            if self.data:
-                return self._soft_fail(err)
-            raise UpdateFailed(str(err)) from err
+            return self._soft_fail(err)
         finally:
             if client is not None:
                 await client.disconnect()
