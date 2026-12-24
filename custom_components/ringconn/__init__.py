@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from .const import DOMAIN
 from .coordinator import RingConnCoordinator, coordinator_debug_flag
 
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.BUTTON]
 
 type RingConnConfigEntry = ConfigEntry[RingConnCoordinator]
 

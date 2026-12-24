@@ -12,13 +12,12 @@ from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from homeassistant.util import dt as dt_util
 
 from .const import DEFAULT_SCAN_INTERVAL_MIN, DOMAIN, MIN_CONNECT_RSSI, VALIDATED_GENERATION
 from .debug import FrameCapture, debug_enabled
 from .protocol import generation_from_firmware
 from .session import RingConnSession
-from .snapshot import failure_snapshot
+from .snapshot import failure_snapshot, last_sync_now
 
 _LOGGER = logging.getLogger(__name__)
 _STORE_VERSION = 1
@@ -68,6 +67,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._store = Store(hass, _STORE_VERSION, f"{DOMAIN}.{self.address}.pages")
         self._pages: list[str] = []
         self._store_loaded = False
+        self._measure_next = False
         self.last_capture = FrameCapture(enabled=False)
 
     async def _async_setup(self) -> None:
@@ -129,7 +129,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 source,
                 rssi,
             )
-            metrics = await session.run()
+            metrics = await session.run(measure=self._measure_next)
         except Exception as err:  # noqa: BLE001 - keep setup loaded on first BLE failure
             self.last_capture = capture
             return self._soft_fail(err)
@@ -150,7 +150,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "ble_source": source,
                 "generation": generation,
                 "validated": generation == VALIDATED_GENERATION,
-                "last_sync": dt_util.utcnow().isoformat(),
+                "last_sync": last_sync_now(),
             }
         )
         if self.debug:
@@ -171,6 +171,13 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if str(key).startswith("debug_"):
                     merged.pop(key, None)
         return merged
+
+    async def async_measure_and_sync(self) -> None:
+        self._measure_next = True
+        try:
+            await self.async_refresh()
+        finally:
+            self._measure_next = False
 
 
 def coordinator_debug_flag(options: dict[str, Any] | None) -> bool:

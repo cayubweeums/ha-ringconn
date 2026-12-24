@@ -18,11 +18,19 @@ def _xor_frame(body: bytes) -> bytes:
 
 
 class FakeRing:
-    def __init__(self, *, inject_unknown: bool = False, pair_ok: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        inject_unknown: bool = False,
+        pair_ok: bool = True,
+        live: bool = False,
+    ) -> None:
         self.order: list[str] = []
         self._cb = None
         self.inject_unknown = inject_unknown
         self.pair_ok = pair_ok
+        self.live = live
+        self.mode = 0x00
         self.writes: list[bytes] = []
 
     async def start_notify(self, _uuid, callback) -> None:
@@ -63,6 +71,26 @@ class FakeRing:
                 self._cb(0, bytearray([0x99, 0x01, 0x02]))
         elif opcode == protocol.CMD_SYNC_OPEN:
             self._cb(0, bytearray(bytes.fromhex("82ff007d")))
+        elif opcode == 0xD0:
+            return
+        elif opcode == 0x06:
+            self.mode = frame[1]
+            self._cb(0, bytearray(_xor_frame(bytes([0x86, 0x00]))))
+        elif opcode == 0x95:
+            self._notify_live()
+
+    def _notify_live(self) -> None:
+        if self._cb is None:
+            return
+        if self.mode == 0x02:
+            body = bytearray(16)
+            body[0] = 0x15
+            body[1] = 0x01
+            body[14] = 97
+            self._cb(0, bytearray(_xor_frame(bytes(body))))
+            return
+        body = bytes([0x15, 0x00, 68, 0x0A, 0xB0])
+        self._cb(0, bytearray(_xor_frame(body)))
 
 
 def test_session_bonds_before_notify_like_local_proof() -> None:
@@ -118,3 +146,34 @@ def test_session_debug_on_records_unknown_opcode_and_hex() -> None:
     assert "0x99" in cap.unknown_opcodes
     assert result["debug_frame_count"] >= 1
     assert "0x99" in (result.get("debug_unknown_opcodes") or "")
+
+
+def test_plain_sync_does_not_start_live_measure() -> None:
+    ring = FakeRing()
+    sess = session_mod.RingConnSession(
+        ring, address="F8:79:99:25:12:3C", persist_page=lambda _page: None
+    )
+    asyncio.run(sess.run())
+    assert not any(frame[0] in (0x06, 0x95, 0xD0) for frame in ring.writes)
+
+
+def test_measure_session_takes_live_hr_and_spo2_then_syncs() -> None:
+    ring = FakeRing(live=True)
+    sess = session_mod.RingConnSession(
+        ring,
+        address="F8:79:99:25:12:3C",
+        persist_page=lambda _page: None,
+        live_settle_s=0.0,
+        live_poll_s=0.0,
+        live_polls=2,
+    )
+    result = asyncio.run(sess.run(measure=True))
+    writes = [frame[0] for frame in ring.writes]
+    assert 0xD0 in writes
+    assert any(frame[:2] == bytes([0x06, 0x01]) for frame in ring.writes)
+    assert any(frame[:2] == bytes([0x06, 0x02]) for frame in ring.writes)
+    assert 0x95 in writes
+    assert writes.index(0x06) < writes.index(0x02)
+    assert result["heart_rate"] == 68
+    assert result["spo2"] == 97
+    assert result["battery"] == 84

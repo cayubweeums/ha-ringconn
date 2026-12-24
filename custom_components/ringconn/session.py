@@ -16,20 +16,28 @@ from .protocol import (
     CHANNEL_SPORT,
     CMD_AUTH_CHALLENGE,
     CMD_FETCH,
+    CMD_LIVE_MODE,
+    CMD_LIVE_POLL,
+    CMD_STATUS_QUERY,
     COUNTER_EPOCH,
     CURSOR_EPOCH,
+    LIVE_MODE_HR,
+    LIVE_MODE_SPO2,
     NOTIFY_UUID,
     RECORD_10,
     RECORD_11,
+    RECORD_15,
     RECORD_47,
     RECORD_4C,
     RECORD_4D,
     RECORD_50,
+    RECORD_86,
     RECORD_87,
     WRITE_UUID,
     auth_response,
     command_frame,
     decode_4c_page,
+    decode_live_sample,
     decode_telemetry,
     parse_mac,
     persist_then_ack,
@@ -49,11 +57,17 @@ class RingConnSession:
         address: str,
         persist_page: Callable[[bytes], None],
         capture: FrameCapture | None = None,
+        live_settle_s: float = 10.0,
+        live_poll_s: float = 2.0,
+        live_polls: int = 6,
     ) -> None:
         self._client = client
         self._address = address
         self._persist_page = persist_page
         self._capture = capture or FrameCapture(enabled=False)
+        self._live_settle_s = live_settle_s
+        self._live_poll_s = live_poll_s
+        self._live_polls = live_polls
         self._queue: asyncio.Queue[bytes] = asyncio.Queue()
 
     def _on_notify(self, _handle: int, data: bytearray) -> None:
@@ -75,7 +89,7 @@ class RingConnSession:
         except TimeoutError:
             return None
 
-    async def run(self) -> dict[str, Any]:
+    async def run(self, *, measure: bool = False) -> dict[str, Any]:
         paired = await pair_ble_client(self._client)
         if not paired:
             raise RuntimeError("RingConn LE bond failed")
@@ -94,6 +108,10 @@ class RingConnSession:
         if auth_table is None:
             raise RuntimeError("RingConn auth response missing")
 
+        live = {"heart_rate": None, "spo2": None}
+        if measure:
+            live = await self._live_suite()
+
         await self._write(command_frame(CMD_FETCH))
         telemetry = await self._collect_telemetry()
         epochs = await self._drain_history()
@@ -111,9 +129,13 @@ class RingConnSession:
             "skin_temperature_2": None
             if telemetry is None
             else telemetry.get("skin_temperature_2"),
-            "heart_rate": None if last is None else last.get("heart_rate"),
+            "heart_rate": live.get("heart_rate")
+            if live.get("heart_rate") is not None
+            else (None if last is None else last.get("heart_rate")),
             "hrv_rmssd": None if last is None else last.get("hrv_rmssd"),
-            "spo2": None if last is None else last.get("spo2"),
+            "spo2": live.get("spo2")
+            if live.get("spo2") is not None
+            else (None if last is None else last.get("spo2")),
             "respiratory_rate": None if last is None else last.get("respiratory_rate"),
             "history_epochs": len(epochs),
             "paired": paired,
@@ -154,7 +176,35 @@ class RingConnSession:
                 return decode_telemetry(frame)
             if frame[0] == RECORD_11:
                 await self._write(ACK_11)
+            if frame[0] == RECORD_15:
+                continue
         return None
+
+    async def _live_suite(self) -> dict[str, int | None]:
+        live: dict[str, int | None] = {"heart_rate": None, "spo2": None}
+        await self._write(command_frame(CMD_STATUS_QUERY))
+        await self._read(timeout=1.0)
+        for mode, key in ((LIVE_MODE_HR, "heart_rate"), (LIVE_MODE_SPO2, "spo2")):
+            await self._write(command_frame(CMD_LIVE_MODE, sub=mode))
+            await self._expect(RECORD_86)
+            if self._live_settle_s:
+                await asyncio.sleep(self._live_settle_s)
+            for _ in range(self._live_polls):
+                if self._live_poll_s:
+                    await asyncio.sleep(self._live_poll_s)
+                await self._write(command_frame(CMD_LIVE_POLL))
+                frame = await self._expect(RECORD_15)
+                if frame is None:
+                    continue
+                try:
+                    sample = decode_live_sample(frame)
+                except ValueError:
+                    continue
+                value = sample.get(key)
+                if value is not None:
+                    live[key] = value
+                    break
+        return live
 
     async def _drain_history(self) -> list[dict[str, Any]]:
         epochs: list[dict[str, Any]] = []

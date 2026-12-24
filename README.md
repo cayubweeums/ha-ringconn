@@ -12,6 +12,7 @@ On-wire metrics this integration reads:
 
 - History epochs: heart rate, HRV (RMSSD), SpO2, respiratory rate
 - Live telemetry: battery, battery voltage, steps, two skin-temperature channels, charging / case state
+- On-demand live HR and SpO2 via **Measure and sync** (ring must be worn; HRV and respiratory rate still come from history)
 - Device Information firmware string
 
 Not on the wire, so not published as ring sensors:

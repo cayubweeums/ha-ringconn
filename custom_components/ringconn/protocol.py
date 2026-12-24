@@ -14,8 +14,14 @@ NOTIFY_UUID = "8327ad97-2d87-4a22-a8ce-6dd7971c0437"
 
 CMD_AUTH_CHALLENGE = 0x01
 CMD_SYNC_OPEN = 0x02
+CMD_LIVE_MODE = 0x06
 CMD_FETCH = 0x07
+CMD_LIVE_POLL = 0x95
+CMD_STATUS_QUERY = 0xD0
 CMD_HEARTBEAT_ACK = 0x91
+
+LIVE_MODE_HR = 0x01
+LIVE_MODE_SPO2 = 0x02
 
 CHANNEL_SLEEP = 0x00
 CHANNEL_SPORT = 0x02
@@ -26,6 +32,8 @@ RECORD_47 = 0x47
 RECORD_4D = 0x4D
 RECORD_50 = 0x50
 RECORD_10 = 0x10
+RECORD_15 = 0x15
+RECORD_86 = 0x86
 RECORD_87 = 0x87
 RECORD_11 = 0x11
 
@@ -176,6 +184,22 @@ def decode_epoch(record: bytes) -> dict[str, int | float | None]:
         "respiratory_rate": None if rr_raw == 0 else rr_raw / 8.0,
         "spo2": None if spo2 < 50 or spo2 > 100 else spo2,
     }
+
+
+def decode_live_sample(frame: bytes) -> dict[str, int | None]:
+    if not frame or frame[0] != RECORD_15:
+        raise ValueError("not a live 0x15 sample")
+    if not response_ok(frame):
+        raise ValueError("live sample xor mismatch")
+    body = frame[:-1]
+    sample: dict[str, int | None] = {"heart_rate": None, "spo2": None}
+    if len(body) >= 3 and body[1] == 0x00:
+        heart_rate = body[2]
+        sample["heart_rate"] = None if heart_rate < 30 else heart_rate
+    if len(body) >= 15 and body[1] == 0x01:
+        spo2 = body[14]
+        sample["spo2"] = None if spo2 < 50 or spo2 > 100 else spo2
+    return sample
 
 
 def decode_4c_page(page: bytes) -> list[dict[str, int | float | None]]:

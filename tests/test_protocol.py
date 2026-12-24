@@ -20,6 +20,7 @@ from protocol import (  # noqa: E402
     auth_response,
     command_frame,
     decode_epoch,
+    decode_live_sample,
     decode_telemetry,
     generation_from_firmware,
     is_ringconn_name,
@@ -137,6 +138,26 @@ def test_persist_then_ack_writes_before_returning_ack() -> None:
     ack = persist_then_ack(page, persist)
     assert stored == [page]
     assert ack == ACK_4C
+
+
+def test_decode_live_hr_reads_byte_2_and_rejects_warmup() -> None:
+    locked = bytes([0x15, 0x00, 68, 0x0A, 0xB0])
+    locked_frame = locked + bytes([xor_trailer(locked)])
+    assert decode_live_sample(locked_frame)["heart_rate"] == 68
+    warmup = bytes([0x15, 0x00, 8, 0x0A, 0xB0])
+    warmup_frame = warmup + bytes([xor_trailer(warmup)])
+    assert decode_live_sample(warmup_frame)["heart_rate"] is None
+
+
+def test_decode_live_spo2_reads_byte_14() -> None:
+    body = bytearray(16)
+    body[0] = 0x15
+    body[1] = 0x01
+    body[14] = 97
+    frame = bytes(body) + bytes([xor_trailer(bytes(body))])
+    sample = decode_live_sample(frame)
+    assert sample["spo2"] == 97
+    assert sample.get("heart_rate") is None
 
 
 def test_ringconn_name_and_gen3_validation() -> None:
