@@ -1,3 +1,10 @@
+## [0.1.1](https://github.com/cayubweeums/ha-ringconn/compare/v0.1.0...v0.1.1) (2026-12-24)
+
+### Bug Fixes
+
+* connect RingConn only through a connectable scanner ([0040b44](https://github.com/cayubweeums/ha-ringconn/commit/0040b44748708c4f1e932932a8f8a2bd3d6f988b))
+* stop RingConn setup from hanging on the first BLE poll ([2719cfc](https://github.com/cayubweeums/ha-ringconn/commit/2719cfc26985180c341e361b160bd0fa05d62462))
+
 # Changelog
 
 All notable changes to this project will be documented in this file.
