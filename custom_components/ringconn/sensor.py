@@ -1,0 +1,105 @@
+"""RingConn sensors. Sleep stages are not published: they are not on the wire."""
+
+from __future__ import annotations
+
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfTemperature,
+    SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+)
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .const import DOMAIN
+from .coordinator import RingConnCoordinator
+from .debug import debug_sensor_keys
+
+SENSORS: tuple[tuple[str, str | None, SensorDeviceClass | None, str | None], ...] = (
+    ("battery", PERCENTAGE, SensorDeviceClass.BATTERY, None),
+    ("steps", None, None, "steps"),
+    ("heart_rate", "bpm", None, "heart_rate"),
+    ("hrv_rmssd", "ms", None, "hrv"),
+    ("spo2", PERCENTAGE, None, "spo2"),
+    ("respiratory_rate", "brpm", None, "respiratory_rate"),
+    ("skin_temperature", UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE, None),
+    ("skin_temperature_2", UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE, "skin_temperature_2"),
+    ("charging", None, None, "charging"),
+    ("in_case", None, None, "in_case"),
+    ("battery_mv", "mV", None, "battery_mv"),
+    ("ble_rssi", SIGNAL_STRENGTH_DECIBELS_MILLIWATT, SensorDeviceClass.SIGNAL_STRENGTH, None),
+    ("firmware", None, None, "firmware"),
+    ("generation", None, None, "generation"),
+    ("last_sync", None, SensorDeviceClass.TIMESTAMP, None),
+    ("ble_source", None, None, "ble_source"),
+)
+
+DEBUG_SENSORS: tuple[tuple[str, str | None, SensorDeviceClass | None, str | None], ...] = (
+    ("debug_sync_ok", None, None, "debug_sync_ok"),
+    ("debug_last_error", None, None, "debug_last_error"),
+    ("debug_frame_count", None, None, "debug_frame_count"),
+    ("debug_unknown_opcodes", None, None, "debug_unknown_opcodes"),
+    ("debug_last_rx", None, None, "debug_last_rx"),
+    ("debug_last_tx", None, None, "debug_last_tx"),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    coordinator: RingConnCoordinator = entry.runtime_data
+    rows = list(SENSORS)
+    if coordinator.debug:
+        rows.extend(DEBUG_SENSORS)
+    async_add_entities(
+        RingConnSensor(
+            coordinator,
+            key,
+            unit,
+            device_class,
+            translation,
+            diagnostic=key in debug_sensor_keys(True),
+        )
+        for key, unit, device_class, translation in rows
+    )
+
+
+class RingConnSensor(CoordinatorEntity[RingConnCoordinator], SensorEntity):
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: RingConnCoordinator,
+        key: str,
+        unit: str | None,
+        device_class: SensorDeviceClass | None,
+        translation: str | None,
+        diagnostic: bool = False,
+    ) -> None:
+        super().__init__(coordinator)
+        self._key = key
+        self._attr_unique_id = f"{coordinator.address}_{key}"
+        self._attr_translation_key = translation or key
+        self._attr_native_unit_of_measurement = unit
+        self._attr_device_class = device_class
+        if diagnostic:
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
+        if key in {"battery", "steps", "heart_rate", "hrv_rmssd", "spo2", "respiratory_rate", "skin_temperature"}:
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+        self._attr_device_info = DeviceInfo(
+            connections={(CONNECTION_BLUETOOTH, coordinator.address)},
+            name=coordinator.device_name,
+            manufacturer="RingConn",
+            model=coordinator.device_name,
+        )
+
+    @property
+    def native_value(self):
+        data = self.coordinator.data or {}
+        return data.get(self._key)

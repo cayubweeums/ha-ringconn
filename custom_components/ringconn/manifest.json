@@ -1,0 +1,31 @@
+{
+  "domain": "ringconn",
+  "name": "RingConn",
+  "bluetooth": [
+    {
+      "local_name": "RingConn*"
+    }
+  ],
+  "categories": [
+    "health_wellbeing"
+  ],
+  "codeowners": [
+    "@cayubweeums"
+  ],
+  "config_flow": true,
+  "connectivity": [
+    "bluetooth"
+  ],
+  "dependencies": [
+    "bluetooth",
+    "bluetooth_adapters"
+  ],
+  "documentation": "https://github.com/cayubweeums/ha-ringconn",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/cayubweeums/ha-ringconn/issues",
+  "requirements": [
+    "bleak-retry-connector>=3.0.0"
+  ],
+  "version": "0.1.0"
+}

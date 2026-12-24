@@ -1,0 +1,9 @@
+RingConn Home Assistant integration
+Copyright 2026 Caleb
+
+Protocol observations used to implement this integration were published by:
+- OpenCircuit, docs/PROTOCOL.md, PolyForm Noncommercial 1.0.0
+- RingLink, docs/PROTOCOL.md, MIT
+- OpenRing Gen 2, PROTOCOL.md, MIT
+
+This repository contains an independent Python implementation. It does not include OpenCircuit, RingLink, or OpenRing source.

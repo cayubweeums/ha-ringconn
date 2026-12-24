@@ -1,0 +1,102 @@
+"""Session run: pair after notify, debug frames, unknown opcodes."""
+
+from __future__ import annotations
+
+import asyncio
+
+from conftest import load_module
+
+protocol = load_module("protocol")
+session_mod = load_module("session")
+debug = load_module("debug")
+
+
+def _xor_frame(body: bytes) -> bytes:
+    return body + bytes([protocol.xor_trailer(body)])
+
+
+class FakeRing:
+    def __init__(self, *, inject_unknown: bool = False) -> None:
+        self.order: list[str] = []
+        self._cb = None
+        self.inject_unknown = inject_unknown
+        self.writes: list[bytes] = []
+
+    async def start_notify(self, _uuid, callback) -> None:
+        self.order.append("start_notify")
+        self._cb = callback
+
+    async def pair(self) -> None:
+        self.order.append("pair")
+
+    async def read_gatt_char(self, _uuid):
+        return b"FR05.008"
+
+    async def write_gatt_char(self, _uuid, frame: bytes, response: bool = True) -> None:
+        self.writes.append(bytes(frame))
+        self.order.append(f"write:{frame[0]:02x}")
+        if self._cb is None:
+            return
+        opcode = frame[0]
+        if frame[:2] == bytes([protocol.CMD_AUTH_CHALLENGE, 0x00]):
+            self._cb(0, bytearray(_xor_frame(bytes([0x81, 0x00, 0x2A]))))
+        elif frame[:2] == bytes([0x01, 0x01]):
+            table = bytearray(20)
+            table[0] = 0x81
+            table[1] = 0x01
+            self._cb(0, bytearray(_xor_frame(bytes(table[:-1]))))
+        elif opcode == protocol.CMD_FETCH:
+            body = bytearray(19)
+            body[0] = 0x87
+            body[1] = 84
+            body[2] = 0x03
+            body[17] = 0xFF
+            self._cb(0, bytearray(_xor_frame(bytes(body))))
+            if self.inject_unknown:
+                self._cb(0, bytearray([0x99, 0x01, 0x02]))
+        elif opcode == protocol.CMD_SYNC_OPEN:
+            self._cb(0, bytearray(bytes.fromhex("82ff007d")))
+
+
+def test_session_pairs_after_notify_like_local_proof() -> None:
+    ring = FakeRing()
+    stored: list[bytes] = []
+    sess = session_mod.RingConnSession(
+        ring, address="F8:79:99:25:12:3C", persist_page=stored.append
+    )
+    result = asyncio.run(sess.run())
+    assert ring.order[0] == "start_notify"
+    assert ring.order[1] == "pair"
+    assert result["firmware"] == "FR05.008"
+    assert result["battery"] == 84
+
+
+def test_session_debug_off_does_not_keep_frame_log() -> None:
+    ring = FakeRing(inject_unknown=True)
+    cap = debug.FrameCapture(enabled=False)
+    sess = session_mod.RingConnSession(
+        ring,
+        address="F8:79:99:25:12:3C",
+        persist_page=lambda _page: None,
+        capture=cap,
+    )
+    result = asyncio.run(sess.run())
+    assert cap.frames == []
+    assert result.get("debug_frame_count") in (None, 0)
+    assert "debug_unknown_opcodes" not in result or not result.get("debug_unknown_opcodes")
+
+
+def test_session_debug_on_records_unknown_opcode_and_hex() -> None:
+    ring = FakeRing(inject_unknown=True)
+    cap = debug.FrameCapture(enabled=True)
+    sess = session_mod.RingConnSession(
+        ring,
+        address="F8:79:99:25:12:3C",
+        persist_page=lambda _page: None,
+        capture=cap,
+    )
+    result = asyncio.run(sess.run())
+    assert any(row["hex"].startswith("99") for row in cap.frames)
+    assert "0x99" in cap.unknown_opcodes
+    assert result["debug_frame_count"] >= 1
+    assert "0x99" in (result.get("debug_unknown_opcodes") or "")

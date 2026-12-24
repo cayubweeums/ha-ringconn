@@ -1,0 +1,61 @@
+{
+  "config": {
+    "flow_title": "RingConn ({name})",
+    "step": {
+      "user": {
+        "title": "Add RingConn",
+        "data": {
+          "address": "Bluetooth address",
+          "name": "Name"
+        }
+      },
+      "bluetooth_confirm": {
+        "title": "Add RingConn",
+        "description": "Set up {name}? Validated on RingConn Gen 3. Other RingConn generations can be added, but are unvalidated."
+      }
+    },
+    "abort": {
+      "already_configured": "This ring is already configured.",
+      "not_supported": "This Bluetooth device is not a RingConn."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "RingConn options",
+        "data": {
+          "debug": "Debug mode"
+        },
+        "data_description": {
+          "debug": "When on, log every TX/RX frame and show diagnostic sensors. Leave off for a normal install."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery": { "name": "Battery" },
+      "steps": { "name": "Steps" },
+      "heart_rate": { "name": "Heart rate" },
+      "hrv": { "name": "HRV" },
+      "spo2": { "name": "SpO2" },
+      "respiratory_rate": { "name": "Respiratory rate" },
+      "skin_temperature": { "name": "Skin temperature" },
+      "skin_temperature_2": { "name": "Skin temperature 2" },
+      "charging": { "name": "Charging" },
+      "in_case": { "name": "In case" },
+      "battery_mv": { "name": "Battery voltage" },
+      "ble_rssi": { "name": "Bluetooth RSSI" },
+      "firmware": { "name": "Firmware" },
+      "generation": { "name": "Generation" },
+      "last_sync": { "name": "Last sync" },
+      "ble_source": { "name": "Bluetooth source" },
+      "debug_sync_ok": { "name": "Debug sync ok" },
+      "debug_last_error": { "name": "Debug last error" },
+      "debug_frame_count": { "name": "Debug frame count" },
+      "debug_unknown_opcodes": { "name": "Debug unknown opcodes" },
+      "debug_last_rx": { "name": "Debug last RX" },
+      "debug_last_tx": { "name": "Debug last TX" }
+    }
+  }
+}
