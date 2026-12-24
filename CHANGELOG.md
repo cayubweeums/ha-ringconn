@@ -1,3 +1,9 @@
+## [0.1.2](https://github.com/cayubweeums/ha-ringconn/compare/v0.1.1...v0.1.2) (2026-12-24)
+
+### Bug Fixes
+
+* bond RingConn before enabling notifications ([4852644](https://github.com/cayubweeums/ha-ringconn/commit/4852644445e592b103c84302a6e5d71259dff6e0))
+
 ## [0.1.1](https://github.com/cayubweeums/ha-ringconn/compare/v0.1.0...v0.1.1) (2026-12-24)
 
 ### Bug Fixes
