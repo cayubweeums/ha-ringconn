@@ -18,6 +18,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
 from .coordinator import RingConnCoordinator
 from .debug import debug_sensor_keys
+from .snapshot import timestamp_native_value
 
 SENSORS: tuple[tuple[str, str | None, SensorDeviceClass | None, str | None], ...] = (
     ("battery", PERCENTAGE, SensorDeviceClass.BATTERY, None),
@@ -102,4 +103,7 @@ class RingConnSensor(CoordinatorEntity[RingConnCoordinator], SensorEntity):
     @property
     def native_value(self):
         data = self.coordinator.data or {}
-        return data.get(self._key)
+        value = data.get(self._key)
+        if self._key == "last_sync":
+            return timestamp_native_value(value)
+        return value
