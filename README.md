@@ -37,6 +37,17 @@ Requires Home Assistant **2026.11+** (Marketplace replaced HACS).
 
 Bond, SM3 auth, and live telemetry were proven on Gen 3 `FR05.008` through a connectable proxy. History-derived HR/HRV/SpO2 stay empty until the ring has been worn and history pages arrive.
 
+## Sync interval
+
+Home Assistant polls the ring every **15 minutes** by default. Each poll bonds, reads live telemetry, and drains history. It does not start a live heart-rate or SpO2 measurement; use **Measure and sync** for that.
+
+To change the interval:
+
+1. **Settings → Devices & services → RingConn → Configure**
+2. Set **Sync interval (minutes)** (5 to 180)
+
+Saving Configure reloads the integration so the new interval takes effect.
+
 ## Debug mode
 
 Debug is **off** after install. Normal sensors and logs stay quiet.

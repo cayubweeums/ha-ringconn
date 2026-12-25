@@ -12,7 +12,16 @@ from homeassistant.const import CONF_NAME
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import format_mac
 
-from .const import CONF_DEBUG, DEFAULT_NAME, DOMAIN
+from .const import (
+    CONF_DEBUG,
+    CONF_SCAN_INTERVAL,
+    DEFAULT_NAME,
+    DEFAULT_SCAN_INTERVAL_MIN,
+    DOMAIN,
+    MAX_SCAN_INTERVAL_MIN,
+    MIN_SCAN_INTERVAL_MIN,
+    scan_interval_minutes,
+)
 from .protocol import is_ringconn_name
 
 
@@ -53,7 +62,10 @@ class RingConnConfigFlow(ConfigFlow, domain=DOMAIN):
                 "address": self._discovery_info.address,
                 "name": name,
             },
-            options={CONF_DEBUG: False},
+            options={
+                CONF_DEBUG: False,
+                CONF_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL_MIN,
+            },
         )
 
     async def async_step_user(
@@ -77,7 +89,10 @@ class RingConnConfigFlow(ConfigFlow, domain=DOMAIN):
                 "address": user_input["address"],
                 "name": user_input.get(CONF_NAME) or DEFAULT_NAME,
             },
-            options={CONF_DEBUG: False},
+            options={
+                CONF_DEBUG: False,
+                CONF_SCAN_INTERVAL: DEFAULT_SCAN_INTERVAL_MIN,
+            },
         )
 
     @staticmethod
@@ -93,13 +108,18 @@ class RingConnOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         if user_input is not None:
+            user_input[CONF_SCAN_INTERVAL] = scan_interval_minutes(user_input)
             return self.async_create_entry(title="", data=user_input)
         current = bool(self.config_entry.options.get(CONF_DEBUG, False))
+        interval = scan_interval_minutes(self.config_entry.options)
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_DEBUG, default=current): bool,
+                    vol.Required(CONF_SCAN_INTERVAL, default=interval): vol.All(
+                        vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL_MIN, max=MAX_SCAN_INTERVAL_MIN)
+                    ),
                 }
             ),
         )
