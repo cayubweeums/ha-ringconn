@@ -1,3 +1,9 @@
+## [0.3.0](https://github.com/cayubweeums/ha-ringconn/compare/v0.2.0...v0.3.0) (2026-12-25)
+
+### Features
+
+* make RingConn poll interval configurable ([32970e8](https://github.com/cayubweeums/ha-ringconn/commit/32970e81db07d76b66e2e96e95e6773a5d3afa09))
+
 ## [0.2.0](https://github.com/cayubweeums/ha-ringconn/compare/v0.1.2...v0.2.0) (2026-12-24)
 
 ### Features
