@@ -37,6 +37,7 @@ SENSORS: tuple[tuple[str, str | None, SensorDeviceClass | None, str | None], ...
     ("generation", None, None, "generation"),
     ("last_sync", None, SensorDeviceClass.TIMESTAMP, None),
     ("ble_source", None, None, "ble_source"),
+    ("last_sleep_duration", "min", None, "last_sleep_duration"),
 )
 
 DEBUG_SENSORS: tuple[tuple[str, str | None, SensorDeviceClass | None, str | None], ...] = (
@@ -91,7 +92,7 @@ class RingConnSensor(CoordinatorEntity[RingConnCoordinator], SensorEntity):
         self._attr_device_class = device_class
         if diagnostic:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        if key in {"battery", "steps", "heart_rate", "hrv_rmssd", "spo2", "respiratory_rate", "skin_temperature"}:
+        if key in {"battery", "steps", "heart_rate", "hrv_rmssd", "spo2", "respiratory_rate", "skin_temperature", "last_sleep_duration"}:
             self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_device_info = DeviceInfo(
             connections={(CONNECTION_BLUETOOTH, coordinator.address)},
@@ -107,3 +108,9 @@ class RingConnSensor(CoordinatorEntity[RingConnCoordinator], SensorEntity):
         if self._key == "last_sync":
             return timestamp_native_value(value)
         return value
+
+    @property
+    def extra_state_attributes(self):
+        if self._key == "last_sleep_duration":
+            return (self.coordinator.data or {}).get("last_sleep_session")
+        return None

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import time
+from collections import deque
 from datetime import timedelta
 from typing import Any
 
@@ -13,9 +15,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from . import sleep_session
 from .const import DEFAULT_SCAN_INTERVAL_MIN, DOMAIN, MIN_CONNECT_RSSI, VALIDATED_GENERATION
 from .debug import FrameCapture, debug_enabled
-from .protocol import generation_from_firmware
+from .protocol import RECORD_4C, decode_4c_page, generation_from_firmware
 from .session import RingConnSession
 from .snapshot import failure_snapshot, last_sync_now
 
@@ -69,6 +72,8 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pages: list[str] = []
         self._store_loaded = False
         self._measure_next = False
+        self._sleep_vitals: deque[dict] = deque(maxlen=sleep_session.BUFFER_MAX)
+        self._posted_session_end: int | None = None
         self.last_capture = FrameCapture(enabled=False)
 
     async def _async_setup(self) -> None:
@@ -80,7 +85,23 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stored = await self._store.async_load()
         if isinstance(stored, dict):
             self._pages = list(stored.get("pages") or [])
+            self._replay_persisted_pages()
         self._store_loaded = True
+
+    def _replay_persisted_pages(self) -> None:
+        """Rebuild the vitals buffer from persisted pages so sleep state survives restarts."""
+        for page_hex in self._pages:
+            try:
+                page = bytes.fromhex(page_hex)
+            except ValueError:
+                continue
+            if page[:1] != bytes([RECORD_4C]):
+                continue
+            try:
+                epochs = decode_4c_page(page)
+            except ValueError:
+                continue
+            self._sleep_vitals.extend(sleep_session.sleep_vitals(epochs))
 
     def _persist_page(self, page: bytes) -> None:
         self._pages.append(page.hex())
@@ -131,6 +152,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 rssi,
             )
             metrics = await session.run(measure=self._measure_next)
+            drained = metrics.pop("drained_epochs", [])
         except Exception as err:  # noqa: BLE001 - keep setup loaded on first BLE failure
             self.last_capture = capture
             return self._soft_fail(err)
@@ -171,6 +193,23 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for key in list(merged):
                 if str(key).startswith("debug_"):
                     merged.pop(key, None)
+        if drained:
+            self._sleep_vitals.extend(sleep_session.sleep_vitals(drained))
+        interval_s = (
+            int(self.update_interval.total_seconds()) if self.update_interval else 0
+        )
+        sleep_state = sleep_session.observe(
+            list(self._sleep_vitals),
+            int(time.time()),
+            posted_end=self._posted_session_end,
+            stale_s=max(sleep_session.SLEEP_STALE_S, 2 * interval_s),
+        )
+        merged["sleep_in_progress"] = sleep_state["sleep_in_progress"]
+        completed = sleep_state["completed_session"]
+        if completed is not None:
+            self._posted_session_end = completed["end_unix"]
+            merged["last_sleep_duration"] = completed["duration_min"]
+            merged["last_sleep_session"] = completed
         return merged
 
     async def async_measure_and_sync(self) -> None:
