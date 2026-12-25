@@ -54,12 +54,13 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         address: str,
         name: str,
         debug: bool = False,
+        scan_interval_min: int = DEFAULT_SCAN_INTERVAL_MIN,
     ) -> None:
         super().__init__(
             hass,
             _LOGGER,
             name=DOMAIN,
-            update_interval=timedelta(minutes=DEFAULT_SCAN_INTERVAL_MIN),
+            update_interval=timedelta(minutes=scan_interval_min),
         )
         self.address = address.upper()
         self.device_name = name

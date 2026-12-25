@@ -24,10 +24,12 @@
       "init": {
         "title": "RingConn options",
         "data": {
-          "debug": "Debug mode"
+          "debug": "Debug mode",
+          "scan_interval": "Sync interval (minutes)"
         },
         "data_description": {
-          "debug": "When on, log every TX/RX frame and show diagnostic sensors. Leave off for a normal install."
+          "debug": "When on, log every TX/RX frame and show diagnostic sensors. Leave off for a normal install.",
+          "scan_interval": "How often Home Assistant reconnects, reads telemetry, and drains history. This does not start a live heart-rate or SpO2 measurement. Range 5 to 180. Default 15."
         }
       }
     }
