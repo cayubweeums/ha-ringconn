@@ -1,3 +1,9 @@
+## [0.4.0](https://github.com/cayubweeums/ha-ringconn/compare/v0.3.0...v0.4.0) (2026-12-25)
+
+### Features
+
+* capture mid-sleep vitals and post sleep-session state ([6eb0b83](https://github.com/cayubweeums/ha-ringconn/commit/6eb0b83d4d8220015e8e78a4efc5f4fe32ee928d)), closes [#39](https://github.com/cayubweeums/ha-ringconn/issues/39) [#190](https://github.com/cayubweeums/ha-ringconn/issues/190)
+
 ## [0.3.0](https://github.com/cayubweeums/ha-ringconn/compare/v0.2.0...v0.3.0) (2026-12-25)
 
 ### Features
