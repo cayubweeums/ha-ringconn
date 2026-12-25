@@ -38,6 +38,9 @@
     "button": {
       "measure_and_sync": { "name": "Measure and sync" }
     },
+    "binary_sensor": {
+      "sleep_in_progress": { "name": "Sleep in progress" }
+    },
     "sensor": {
       "battery": { "name": "Battery" },
       "steps": { "name": "Steps" },
@@ -55,6 +58,7 @@
       "generation": { "name": "Generation" },
       "last_sync": { "name": "Last sync" },
       "ble_source": { "name": "Bluetooth source" },
+      "last_sleep_duration": { "name": "Last sleep duration" },
       "debug_sync_ok": { "name": "Debug sync ok" },
       "debug_last_error": { "name": "Debug last error" },
       "debug_frame_count": { "name": "Debug frame count" },
