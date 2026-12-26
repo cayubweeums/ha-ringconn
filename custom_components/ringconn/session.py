@@ -166,7 +166,6 @@ class RingConnSession:
             "paired": paired,
             # Drained epochs ride out on the result so the coordinator can keep
             # a bounded vitals buffer for sleep-session state; it pops this key.
-            "drained_epochs": epochs,
         }
         result.update(self._capture.summary())
         return result

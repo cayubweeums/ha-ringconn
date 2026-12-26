@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
 from collections import deque
@@ -134,6 +135,12 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _persist_page(self, page: bytes) -> None:
         self._pages.append(page.hex())
+        self._buffer_page(page)
+
+    def _buffer_page(self, page: bytes) -> None:
+        """Feed the sleep estimator. The ring forgets a page once it is ACKed."""
+        if page and page[0] == RECORD_4C:
+            self._epochs.extend(decode_4c_page(page))
 
     async def _flush_pages(self) -> None:
         await self._save_store(self.data, self.last_capture)
@@ -194,13 +201,14 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 rssi,
             )
             metrics = await session.run(measure=self._measure_next)
-            drained = metrics.pop("drained_epochs", [])
         except Exception as err:  # noqa: BLE001 - keep setup loaded on first BLE failure
             self.last_capture = capture
             return self._soft_fail(err)
         finally:
             if client is not None:
-                await client.disconnect()
+                # A failed disconnect must not throw away a finished sync.
+                with contextlib.suppress(Exception):
+                    await client.disconnect()
             await self._save_store(self.data, capture)
         self.last_capture = capture
         generation = generation_from_firmware(metrics.get("firmware"))
@@ -237,7 +245,6 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._steps_state, metrics["steps"], dt_util.now()
             )
             merged["steps"] = self._steps_state["total"]
-        self._epochs.extend(drained)
         self._update_sleep(merged)
         await self._save_store(merged, capture)
         return merged
