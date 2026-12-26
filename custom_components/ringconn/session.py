@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from .debug import FrameCapture
@@ -47,6 +47,7 @@ from .protocol import (
 
 _LOGGER = logging.getLogger(__name__)
 _NOTIFY_WAIT = 8.0
+_MAX_REFETCH = 3
 # Standard Device Information Service characteristics (assigned numbers).
 _DEVICE_INFO = {
     "firmware": "00002a26",
@@ -64,6 +65,7 @@ class RingConnSession:
         *,
         address: str,
         persist_page: Callable[[bytes], None],
+        flush_pages: Callable[[], Awaitable[None]] | None = None,
         capture: FrameCapture | None = None,
         live_settle_s: float = 10.0,
         live_poll_s: float = 2.0,
@@ -72,6 +74,7 @@ class RingConnSession:
         self._client = client
         self._address = address
         self._persist_page = persist_page
+        self._flush_pages = flush_pages
         self._capture = capture or FrameCapture(enabled=False)
         self._live_settle_s = live_settle_s
         self._live_poll_s = live_poll_s
@@ -224,6 +227,13 @@ class RingConnSession:
                     break
         return live
 
+    async def _persist_and_ack(self, frame: bytes) -> None:
+        """The ACK erases the page from the ring, so it must be on disk first."""
+        ack = persist_then_ack(frame, self._persist_page)
+        if self._flush_pages is not None:
+            await self._flush_pages()
+        await self._write(ack)
+
     async def _drain_history(self) -> list[dict[str, Any]]:
         epochs: list[dict[str, Any]] = []
         now_cursor = int(__import__("time").time()) - CURSOR_EPOCH
@@ -236,6 +246,7 @@ class RingConnSession:
                 continue
             await self._write(command_frame(CMD_FETCH))
             quiet = 0
+            refetches = 0
             while quiet < 3:
                 frame = await self._read(timeout=4.0)
                 if frame is None:
@@ -243,15 +254,17 @@ class RingConnSession:
                     continue
                 quiet = 0
                 if frame[0] == RECORD_4C:
-                    ack = persist_then_ack(frame, self._persist_page)
                     epochs.extend(decode_4c_page(frame))
-                    await self._write(ack)
+                    await self._persist_and_ack(frame)
                 elif frame[0] in (RECORD_47, RECORD_4D, RECORD_50, RECORD_11):
-                    ack = persist_then_ack(frame, self._persist_page)
-                    await self._write(ack)
+                    await self._persist_and_ack(frame)
                     if frame[0] == RECORD_50:
                         break
                 elif frame[0] in (RECORD_10, RECORD_87) and response_ok(frame):
+                    # A ring with nothing left answers every fetch with telemetry.
+                    refetches += 1
+                    if refetches > _MAX_REFETCH:
+                        break
                     await self._write(command_frame(CMD_FETCH))
         return epochs
 

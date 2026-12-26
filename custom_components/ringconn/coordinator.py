@@ -121,6 +121,9 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _persist_page(self, page: bytes) -> None:
         self._pages.append(page.hex())
 
+    async def _flush_pages(self) -> None:
+        await self._save_store(self.data, self.last_capture)
+
     def _soft_fail(self, err: Exception) -> dict[str, Any]:
         _LOGGER.warning(
             "soft-fail sync for %s: %s",
@@ -158,6 +161,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 client,
                 address=self.address,
                 persist_page=self._persist_page,
+                flush_pages=self._flush_pages,
                 capture=capture,
             )
             _LOGGER.info(

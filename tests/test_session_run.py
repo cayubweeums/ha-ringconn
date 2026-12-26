@@ -217,3 +217,62 @@ def test_case_charging_is_unknown_out_of_the_case() -> None:
     )
     assert result["case_battery"] is None
     assert result["case_charging"] is None
+
+
+def test_history_page_is_on_disk_before_it_is_acked() -> None:
+    page = _xor_frame(bytes([0x4C, 0x00, 0x00]) + bytes(protocol.EPOCH_LEN))
+
+    class HistoryRing(FakeRing):
+        opened = False
+
+        async def write_gatt_char(self, uuid, frame: bytes, response: bool = True) -> None:
+            if frame[0] == protocol.CMD_SYNC_OPEN and not self.opened:
+                self.opened = True
+                self.writes.append(bytes(frame))
+                self._cb(0, bytearray(_xor_frame(bytes([0x82, 0x00]))))
+                return
+            if self.opened and frame[0] == protocol.CMD_FETCH and "served" not in self.order:
+                self.writes.append(bytes(frame))
+                self.order.append("served")
+                self._cb(0, bytearray(page))
+                return
+            await super().write_gatt_char(uuid, frame, response)
+            if frame == protocol.ACK_4C:
+                self.order.append("acked")
+
+    ring = HistoryRing()
+
+    async def flush() -> None:
+        ring.order.append("flushed")
+
+    async def run() -> None:
+        sess = session_mod.RingConnSession(
+            ring,
+            address="F8:79:99:25:12:3C",
+            persist_page=lambda _page: None,
+            flush_pages=flush,
+        )
+        sess._read = lambda timeout=0: _instant(sess)
+        await sess.run()
+
+    async def _instant(sess):
+        return None if sess._queue.empty() else sess._queue.get_nowait()
+
+    asyncio.run(run())
+    assert ring.order.index("flushed") < ring.order.index("acked")
+
+
+def test_drain_ends_when_ring_keeps_answering_with_telemetry() -> None:
+    class ChattyRing(FakeRing):
+        async def write_gatt_char(self, uuid, frame: bytes, response: bool = True) -> None:
+            if frame[0] == protocol.CMD_SYNC_OPEN:
+                self._cb(0, bytearray(_xor_frame(bytes([0x82, 0x00]))))
+                return
+            await super().write_gatt_char(uuid, frame, response)
+
+    ring = ChattyRing()
+    sess = session_mod.RingConnSession(
+        ring, address="F8:79:99:25:12:3C", persist_page=lambda _page: None
+    )
+    asyncio.run(asyncio.wait_for(sess.run(), timeout=5))
+    assert sum(frame[0] == protocol.CMD_FETCH for frame in ring.writes) < 20
