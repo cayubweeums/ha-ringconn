@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from .debug import FrameCapture
+from .eventlog import EventLog
 from .pairing import pair_ble_client
 from .protocol import (
     ACCEL_PROBE_START,
@@ -90,6 +92,7 @@ class RingConnSession:
         persist_page: Callable[[bytes], None],
         flush_pages: Callable[[], Awaitable[None]] | None = None,
         capture: FrameCapture | None = None,
+        log: EventLog | None = None,
         live_settle_s: float = 10.0,
         live_poll_s: float = 2.0,
         live_polls: int = 6,
@@ -104,6 +107,7 @@ class RingConnSession:
         self._flush_pages = flush_pages
         self.capture = capture or FrameCapture(enabled=False)
         self._write_lock = asyncio.Lock()
+        self._log = log or EventLog(".", "", enabled=False)
         self._open = False
         self._live_settle_s = live_settle_s
         self._live_poll_s = live_poll_s
@@ -118,6 +122,7 @@ class RingConnSession:
     def _on_notify(self, _handle: int, data: bytearray) -> None:
         frame = bytes(data)
         self.capture.rx(frame)
+        self._log.emit("frame", dir="rx", hex=frame.hex())
         if self.capture.enabled:
             _LOGGER.info("RX %s", frame.hex())
         self._queue.put_nowait(frame)
@@ -126,6 +131,7 @@ class RingConnSession:
         # A button press may write while a sync is running on the same link.
         async with self._write_lock:
             self.capture.tx(frame)
+            self._log.emit("frame", dir="tx", hex=frame.hex())
             if self.capture.enabled:
                 _LOGGER.info("TX %s", frame.hex())
             await self._client.write_gatt_char(WRITE_UUID, frame, response=True)
@@ -147,7 +153,9 @@ class RingConnSession:
         """Bond, subscribe and authenticate. Once per connection."""
         if self._open:
             return
+        started = time.monotonic()
         paired = await pair_ble_client(self._client)
+        self._log.emit("pair", ok=paired, seconds=round(time.monotonic() - started, 2))
         if not paired:
             raise RuntimeError("RingConn LE bond failed")
         if self.capture.enabled:
@@ -165,6 +173,12 @@ class RingConnSession:
         if auth_table is None:
             raise RuntimeError("RingConn auth response missing")
         self._open = True
+        self._log.emit(
+            "session_open",
+            seconds=round(time.monotonic() - started, 2),
+            # The serial number stays out of files that may get shared.
+            info={k: v for k, v in self._info.items() if k != "serial_number"},
+        )
 
     async def send(self, command: str) -> None:
         """Vibrate or find. Needs an open session; safe during a sync."""
@@ -177,11 +191,18 @@ class RingConnSession:
         else:
             await self._write({"vibrate": VIBRATE, "vibrate_long": VIBRATE_LONG}[command])
 
-    async def keepalive(self) -> None:
-        """Keep an idle link warm without moving the ring's history pointer."""
+    async def keepalive(self) -> dict[str, Any] | None:
+        """Keep an idle link warm without moving the ring's history pointer.
+
+        Returns the telemetry if the ring answered with any.
+        """
         await self._write(command_frame(CMD_STATUS_QUERY))
-        while await self._read(timeout=1.0) is not None:
-            pass
+        telemetry = None
+        while (frame := await self._read(timeout=1.0)) is not None:
+            if frame and frame[0] in (RECORD_10, RECORD_87) and response_ok(frame):
+                with contextlib.suppress(ValueError):
+                    telemetry = decode_telemetry(frame)
+        return telemetry
 
     async def run(self, *, measure: bool = False, command: str | None = None) -> dict[str, Any]:
         await self.open()

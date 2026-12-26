@@ -35,7 +35,7 @@
           "history_retention_days": "Days of sleep history to keep"
         },
         "data_description": {
-          "debug": "When on, log every TX/RX frame and show diagnostic sensors. Leave off for a normal install.",
+          "debug": "When on, log every TX/RX frame, show diagnostic sensors, and record connection and ring events to /config/ringconn_logs (kept 30 days, at most 200 MB; contains the ring's Bluetooth address and your health data). Leave off for a normal install.",
           "scan_interval": "How often Home Assistant reconnects, reads telemetry, and drains history while awake. This does not start a live heart-rate or SpO2 measurement. Range 5 to 180. Default 15.",
           "sleep_start": "Local time the sleep window begins (HH:MM or HH:MM:SS). Syncs slow down from this time. Default 22:00.",
           "sleep_end": "Local time the sleep window ends (HH:MM or HH:MM:SS). Set equal to the start time to disable the sleep window. Default 07:00.",

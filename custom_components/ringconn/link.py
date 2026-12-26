@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -14,6 +15,8 @@ from homeassistant.core import HomeAssistant
 
 from .const import MIN_CONNECT_RSSI
 from .debug import FrameCapture
+from .eventlog import EventLog
+from .presence import adapter_snapshot
 from .session import RingConnSession
 
 _LOGGER = logging.getLogger(__name__)
@@ -74,6 +77,7 @@ class RingLink:
         flush_pages: Callable[..., Any],
         on_change: Callable[[], None],
         on_drop: Callable[[], None],
+        log: EventLog,
     ) -> None:
         self._hass = hass
         self._address = address
@@ -82,6 +86,8 @@ class RingLink:
         self._flush_pages = flush_pages
         self._on_change = on_change
         self._on_drop = on_drop
+        self._log = log
+        self._since = 0.0
         self._client: Any = None
         self.session: RingConnSession | None = None
         self.source: str | None = None
@@ -100,13 +106,27 @@ class RingLink:
             assert self.session is not None
             self.session.capture = capture
             return self.session
-        await self.drop()
+        await self.drop("stale")
         error: Exception | None = None
         for attempt in range(1, ATTEMPTS + 1):
+            started = time.monotonic()
+            if self._log.enabled:
+                self._log.emit(
+                    "connect_attempt",
+                    attempt=attempt,
+                    adapters=adapter_snapshot(self._hass, self._address),
+                )
             try:
                 return await self._connect(capture)
             except Exception as err:  # noqa: BLE001 - try again, maybe elsewhere
                 error = err
+                self._log.emit(
+                    "connect_failed",
+                    attempt=attempt,
+                    seconds=round(time.monotonic() - started, 2),
+                    error_type=type(err).__name__,
+                    error=str(err),
+                )
                 _LOGGER.debug("connect attempt %s failed: %s", attempt, err)
                 if self._hass.is_stopping:
                     break
@@ -123,6 +143,7 @@ class RingLink:
             raise RuntimeError(
                 f"RingConn {self._address} RSSI {rssi} dBm below {MIN_CONNECT_RSSI}"
             )
+        started = time.monotonic()
         client = await establish_connection(
             BleakClientWithServiceCache,
             ble_device,
@@ -135,8 +156,16 @@ class RingLink:
         )
         # The adapter Home Assistant actually used, which may not be the strongest.
         scanner = getattr(client, "_connected_scanner", None)
+        used = getattr(scanner, "source", None) or source
+        self._log.emit(
+            "gatt_connected",
+            source=used,
+            seconds=round(time.monotonic() - started, 2),
+            mtu=getattr(client, "mtu_size", None),
+        )
         session = RingConnSession(
             client,
+            log=self._log,
             address=self._address,
             persist_page=self._persist_page,
             flush_pages=self._flush_pages,
@@ -145,22 +174,28 @@ class RingLink:
         try:
             await session.open()
         except BaseException as err:
+            self._log.emit("open_failed", source=used, error=str(err))
             if isinstance(err, Exception):
                 penalize(scanner, self._address)
             with contextlib.suppress(Exception):
                 await client.disconnect()
             raise
         self._client, self.session = client, session
-        self.source = getattr(scanner, "source", None) or source
+        self.source = used
         self.rssi = rssi
+        self._since = time.monotonic()
+        self._log.emit(
+            "connected", source=used, rssi=rssi, seconds=round(self._since - started, 2)
+        )
         _LOGGER.info("connected %s source=%s rssi=%s", self._address, self.source, rssi)
         self._on_change()
         return session
 
-    async def drop(self) -> None:
+    async def drop(self, reason: str) -> None:
         client, self._client, self.session = self._client, None, None
         if client is None:
             return
+        self._log_disconnect(reason)
         # A failed disconnect must not throw away a finished sync.
         with contextlib.suppress(Exception):
             await client.disconnect()
@@ -171,6 +206,15 @@ class RingLink:
         if client is not self._client:
             return
         self._client, self.session = None, None
+        self._log_disconnect("ring_or_adapter")
         _LOGGER.debug("link to %s dropped", self._address)
         self._on_change()
         self._on_drop()
+
+    def _log_disconnect(self, reason: str) -> None:
+        self._log.emit(
+            "disconnected",
+            source=self.source,
+            reason=reason,
+            held_s=round(time.monotonic() - self._since, 1),
+        )

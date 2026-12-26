@@ -9,6 +9,7 @@ from collections.abc import Callable
 from datetime import time as time_t, timedelta
 from typing import Any
 
+from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
@@ -31,7 +32,9 @@ from .const import (
     parse_time_of_day,
 )
 from .debug import FrameCapture, DebugLog, debug_enabled, json_safe
+from .eventlog import EventLog
 from .link import RingLink
+from .presence import RingWatch
 from .protocol import (
     RECORD_47,
     RECORD_4C,
@@ -46,6 +49,7 @@ from .steps import fold_steps, next_poll_seconds
 
 _LOGGER = logging.getLogger(__name__)
 _STORE_VERSION = 1
+_LOG_FLUSH = timedelta(seconds=10)
 
 
 class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -80,6 +84,14 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             Store(hass, 1, f"{DOMAIN}.{self.address}.debug_log") if debug else None
         )
         self.debug_log = DebugLog(enabled=debug)
+        # Days of link and ring events, for improving the integration later.
+        self.events = EventLog(
+            hass.config.path("ringconn_logs"),
+            self.address.replace(":", "").lower(),
+            enabled=debug,
+        )
+        self._watch: RingWatch | None = None
+        self._trigger = "startup"
         self._pages: list[str] = []
         self._store_loaded = False
         self._measure_next = False
@@ -107,11 +119,64 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             persist_page=self._persist_page,
             flush_pages=self._flush_pages,
             on_change=self.async_update_listeners,
-            on_drop=self._schedule_reconnect,
+            on_drop=self._link_dropped,
+            log=self.events,
         )
 
     def async_start_keepalive(self) -> Callable[[], None]:
         return async_track_time_interval(self.hass, self._keepalive, KEEPALIVE_INTERVAL)
+
+    def async_start_watch(self) -> Callable[[], None]:
+        """Listen for the ring's broadcasts and keep the event log written."""
+        self._watch = RingWatch(
+            self.hass,
+            address=self.address,
+            log=self.events,
+            state=lambda: (
+                self.keep_connected and not self.hass.is_stopping,
+                self.link.connected or self.link.lock.locked(),
+                self._failures,
+            ),
+            reconnect=self._reconnect_now,
+        )
+        cancel = [self._watch.start()]
+        if self.events.enabled:
+            cancel.append(
+                async_track_time_interval(self.hass, self._flush_events, _LOG_FLUSH)
+            )
+        self.events.emit(
+            "start",
+            ha_version=HA_VERSION,
+            every_packet=self._watch.every_packet,
+            keep_connected=self.keep_connected,
+            scan_interval_s=self._interval_s,
+            sleep_interval_s=self._sleep_interval_s,
+            sleep_window=[str(self._sleep_start), str(self._sleep_end)],
+            step_sync=self._step_sync,
+        )
+
+        def _stop() -> None:
+            for unsubscribe in cancel:
+                unsubscribe()
+
+        return _stop
+
+    async def _flush_events(self, _now: Any = None) -> None:
+        if pending := self.events.take():
+            await self.hass.async_add_executor_job(self.events.write, pending)
+
+    @callback
+    def _reconnect_now(self) -> None:
+        if self._cancel_reconnect is not None:
+            self._cancel_reconnect()
+            self._cancel_reconnect = None
+        self._trigger = "advertisement"
+        self.hass.async_create_task(self.async_request_refresh())
+
+    def _link_dropped(self) -> None:
+        if self._watch is not None:
+            self._watch.link_dropped()
+        self._schedule_reconnect()
 
     async def _keepalive(self, _now: Any = None) -> None:
         if not self.link.connected or self.link.lock.locked():
@@ -120,12 +185,21 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             session = self.link.session
             if session is None:
                 return
+            started = time.monotonic()
             try:
-                await session.keepalive()
+                telemetry = await session.keepalive()
             except Exception as err:  # noqa: BLE001 - a dead link, reconnect it
                 _LOGGER.debug("keepalive failed: %s", err)
-                await self.link.drop()
+                self.events.emit("keepalive", ok=False, error=str(err))
+                await self.link.drop("keepalive_failed")
                 self._schedule_reconnect()
+            else:
+                self.events.emit(
+                    "keepalive",
+                    ok=True,
+                    seconds=round(time.monotonic() - started, 2),
+                    telemetry=telemetry,
+                )
 
     def _schedule_reconnect(self) -> None:
         if not self.keep_connected or self.hass.is_stopping:
@@ -134,6 +208,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         @callback
         def _reconnect(_now: Any) -> None:
             self._cancel_reconnect = None
+            self._trigger = "reconnect"
             self.hass.async_create_task(self.async_request_refresh())
 
         if self._cancel_reconnect is None:
@@ -146,7 +221,10 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._cancel_reconnect is not None:
             self._cancel_reconnect()
             self._cancel_reconnect = None
-        await self.link.drop()
+        # No more refreshes, including one the advertisement watch just queued.
+        await self.async_shutdown()
+        await self.link.drop("unload")
+        await self._flush_events()
 
     async def async_restore(self) -> None:
         """Load persisted state before entities exist so they never start unknown."""
@@ -290,14 +368,24 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _sync(self) -> dict[str, Any]:
         await self._load_store()
         capture = FrameCapture(enabled=self.debug)
+        trigger, self._trigger = self._trigger, "timer"
+        started = time.monotonic()
+        self.events.emit("sync_start", trigger=trigger, connected=self.link.connected)
         try:
             async with self.link.lock:
                 try:
                     metrics = await self._run_session(capture)
                 finally:
                     if not self.keep_connected:
-                        await self.link.drop()
+                        await self.link.drop("not_keeping")
         except Exception as err:  # noqa: BLE001 - keep setup loaded on first BLE failure
+            self.events.emit(
+                "sync_failed",
+                trigger=trigger,
+                seconds=round(time.monotonic() - started, 2),
+                error_type=type(err).__name__,
+                error=str(err),
+            )
             self._failures += 1
             self._last_error = str(err)
             self.last_capture = capture
@@ -356,6 +444,17 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             merged["steps"] = self._steps_state["total"]
         self._update_sleep(merged)
         await self._save_store(merged)
+        self.events.emit(
+            "sync_ok",
+            trigger=trigger,
+            seconds=round(time.monotonic() - started, 2),
+            source=source,
+            rssi=rssi,
+            metrics=json_safe(
+                {k: v for k, v in metrics.items() if v is not None and k != "serial_number"}
+            ),
+            sleep={k: v for k, v in merged.items() if str(k).startswith("sleep_")},
+        )
         await self._record_debug_entry(self._debug_kind(), None, merged, capture.timed_frames())
         return merged
 
@@ -368,8 +467,9 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return await session.run(
                     measure=self._measure_next, command=self._command_next
                 )
-            except Exception:
-                await self.link.drop()
+            except Exception as err:
+                self.events.emit("session_error", reused_link=reused, error=str(err))
+                await self.link.drop("sync_failed")
                 if not reused:
                     raise
 
@@ -412,6 +512,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_measure_and_sync(self) -> None:
         self._measure_next = True
+        self._trigger = "measure_button"
         try:
             await self.async_refresh()
         finally:
@@ -427,28 +528,42 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._command_next = None
             self._raise_last_error()
             return
+        started = time.monotonic()
+
+        def _done(how: str, error: str | None = None) -> None:
+            self.events.emit(
+                "command",
+                command=command,
+                how=how,
+                seconds=round(time.monotonic() - started, 2),
+                error=error,
+            )
+
         try:
             # An open link takes the command at once, even in the middle of a sync.
             if self.keep_connected and self.link.session is not None:
                 try:
                     await self.link.session.send(command)
+                    _done("open_link")
                     return
                 except Exception as err:  # noqa: BLE001 - reconnect and resend
                     _LOGGER.debug("command on open link failed: %s", err)
             async with self.link.lock:
                 if self.link.session is not None and not self.link.connected:
-                    await self.link.drop()
+                    await self.link.drop("stale")
                 session = await self.link.ensure(FrameCapture(enabled=self.debug))
                 try:
                     await session.send(command)
                 except Exception:
-                    await self.link.drop()
+                    await self.link.drop("command_failed")
                     session = await self.link.ensure(FrameCapture(enabled=self.debug))
                     await session.send(command)
                 finally:
                     if not self.keep_connected:
-                        await self.link.drop()
+                        await self.link.drop("not_keeping")
+            _done("new_link")
         except Exception as err:
+            _done("failed", str(err))
             # Surfaces in the UI and stops the automation that pressed the button.
             raise HomeAssistantError(f"RingConn {command} failed: {err}") from err
 
