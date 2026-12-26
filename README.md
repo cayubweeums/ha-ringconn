@@ -25,6 +25,17 @@ History page ACKs are destructive. This integration persists each page before AC
 
 Each sync bonds the ring first (`pair()` through Home Assistant Bluetooth wrappers), then enables notifications. The CCCD write that starts notifications needs that bond; enabling notify first returns Insufficient authentication.
 
+## New in this version
+
+- **Sleep stages are estimates.** Awake / REM / light / deep minutes are computed in Home Assistant from heart rate, HRV and motion. The ring does not send stages, they will not match the RingConn app exactly, and they are not medical data.
+- **New entities:** sleep stage minutes (deep / REM / light / awake), sleep start, sleep end, case battery, case charging, model number, serial number, hardware revision, manufacturer. See [docs/DASHBOARD.md](docs/DASHBOARD.md) for example dashboard cards.
+- **Steps is now a daily total.** The ring's step counter resets every 15 minutes; the integration accumulates readings and syncs just before each quarter hour. It is a lower bound: steps in the last minute of a quarter, and any quarter the ring is out of Bluetooth range, are not counted.
+- **Last sleep duration sensor attributes:** `stages` (list of `{stage, start, end}` in unix seconds), `deep_min`, `rem_min`, `light_min`, `awake_min`, `start_unix`, `end_unix`, and `history` (last 30 nights; no stage list).
+- **Sleep history options:** "Keep sleep history forever" and "Days of sleep history to keep" (default 90) — this is the integration's own store. Sensors also have a state class, so Home Assistant keeps long-term statistics beyond the recorder's purge window.
+- **Ring buttons:** "Vibrate ring" (short-short-long) and "Vibrate (long)" (one long buzz), both Gen 3 only, and "Find ring (light)" (LED on for 10 s). The ring has no vibration strength setting. Both connect, send the command, then sync.
+- **Readings persist.** Sleep and history data survive integration reloads/updates and Home Assistant restarts.
+- **Sync caveat:** sleep and history data only arrive when the ring syncs. Close the official RingConn app first — it takes the data before this integration can.
+
 ## Install (Home Assistant Marketplace)
 
 Requires Home Assistant **2026.11+** (Marketplace replaced HACS).
@@ -44,7 +55,9 @@ Home Assistant polls the ring every **15 minutes** by default. Each poll bonds, 
 To change the interval:
 
 1. **Settings → Devices & services → RingConn → Configure**
-2. Set **Sync interval (minutes)** (5 to 180)
+2. Set **Sync interval while awake (minutes)** (5 to 180)
+3. Set your usual sleep start and end times and the interval to use between them (default 22:00 to 07:00, every 30 minutes). A sync is also scheduled for the sleep end time, so last night shows up then. Waking earlier can take up to one sleep interval to show.
+4. Turning step sync off saves ring battery, but awake-time steps will be undercounted more.
 
 Saving Configure reloads the integration so the new interval takes effect.
 
@@ -59,6 +72,14 @@ To collect every frame the ring offers (day, sleep, unknown opcodes):
 3. Optionally also set the integration logger to debug
 
 With debug on, the integration INFO-logs every TX/RX hex frame, records unknown opcodes, exposes diagnostic sensors (`debug_frame_count`, `debug_unknown_opcodes`, last RX/TX, sync ok / last error), and includes the frame log in the config-entry diagnostics download. Turn debug off and those sensors, logs, and diagnostics disappear.
+
+Debug mode also keeps a rolling **debug log** (up to 14 days) of every sync: raw frames plus decoded values, returned as `debug_log` in the diagnostics download. It adds three probe buttons for features that are not decoded yet. Each collects for a short time, then tells the ring to stop:
+
+- **Debug probe: raw PPG** (30 s)
+- **Debug probe: accelerometer** (30 s; only confirmed on Gen 2)
+- **Debug probe: workout** (60 s; press it while walking)
+
+The download contains health data and device identifiers, so share it with care.
 
 ## Credits
 

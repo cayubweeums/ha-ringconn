@@ -11,16 +11,30 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFl
 from homeassistant.const import CONF_NAME
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import format_mac
+from homeassistant.helpers.selector import TimeSelector
 
 from .const import (
     CONF_DEBUG,
+    CONF_HISTORY_RETENTION_DAYS,
+    CONF_KEEP_HISTORY_FOREVER,
     CONF_SCAN_INTERVAL,
+    CONF_SLEEP_END,
+    CONF_SLEEP_SCAN_INTERVAL,
+    CONF_SLEEP_START,
+    CONF_STEP_SYNC,
+    DEFAULT_SLEEP_END,
+    DEFAULT_SLEEP_START,
+    MAX_HISTORY_RETENTION_DAYS,
     DEFAULT_NAME,
     DEFAULT_SCAN_INTERVAL_MIN,
+    DEFAULT_STEP_SYNC,
     DOMAIN,
     MAX_SCAN_INTERVAL_MIN,
     MIN_SCAN_INTERVAL_MIN,
+    history_retention_days,
+    parse_time_of_day,
     scan_interval_minutes,
+    sleep_scan_interval_minutes,
 )
 from .protocol import is_ringconn_name
 
@@ -109,9 +123,22 @@ class RingConnOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         if user_input is not None:
             user_input[CONF_SCAN_INTERVAL] = scan_interval_minutes(user_input)
+            user_input[CONF_SLEEP_SCAN_INTERVAL] = sleep_scan_interval_minutes(
+                user_input
+            )
             return self.async_create_entry(title="", data=user_input)
         current = bool(self.config_entry.options.get(CONF_DEBUG, False))
         interval = scan_interval_minutes(self.config_entry.options)
+        keep = bool(self.config_entry.options.get(CONF_KEEP_HISTORY_FOREVER, False))
+        days = history_retention_days(
+            {**self.config_entry.options, CONF_KEEP_HISTORY_FOREVER: False}
+        )
+        sleep_start = parse_time_of_day(
+            self.config_entry.options.get(CONF_SLEEP_START, DEFAULT_SLEEP_START)
+        )
+        sleep_end = parse_time_of_day(
+            self.config_entry.options.get(CONF_SLEEP_END, DEFAULT_SLEEP_END)
+        )
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
@@ -119,6 +146,16 @@ class RingConnOptionsFlow(OptionsFlow):
                     vol.Required(CONF_DEBUG, default=current): bool,
                     vol.Required(CONF_SCAN_INTERVAL, default=interval): vol.All(
                         vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL_MIN, max=MAX_SCAN_INTERVAL_MIN)
+                    ),
+                    vol.Required(CONF_SLEEP_START, default=str(sleep_start or DEFAULT_SLEEP_START)): TimeSelector(),
+                    vol.Required(CONF_SLEEP_END, default=str(sleep_end or DEFAULT_SLEEP_END)): TimeSelector(),
+                    vol.Required(CONF_SLEEP_SCAN_INTERVAL, default=sleep_scan_interval_minutes(self.config_entry.options)): vol.All(
+                        vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL_MIN, max=MAX_SCAN_INTERVAL_MIN)
+                    ),
+                    vol.Required(CONF_STEP_SYNC, default=bool(self.config_entry.options.get(CONF_STEP_SYNC, DEFAULT_STEP_SYNC))): bool,
+                    vol.Required(CONF_KEEP_HISTORY_FOREVER, default=keep): bool,
+                    vol.Required(CONF_HISTORY_RETENTION_DAYS, default=days): vol.All(
+                        vol.Coerce(int), vol.Range(min=1, max=MAX_HISTORY_RETENTION_DAYS)
                     ),
                 }
             ),

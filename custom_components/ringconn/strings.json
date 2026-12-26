@@ -25,21 +25,40 @@
         "title": "RingConn options",
         "data": {
           "debug": "Debug mode",
-          "scan_interval": "Sync interval (minutes)"
+          "scan_interval": "Sync interval while awake (minutes)",
+          "sleep_start": "Sleep start time",
+          "sleep_end": "Sleep end time",
+          "sleep_scan_interval": "Sync interval during sleep (minutes)",
+          "step_sync": "Sync steps while awake",
+          "keep_history_forever": "Keep sleep history forever",
+          "history_retention_days": "Days of sleep history to keep"
         },
         "data_description": {
           "debug": "When on, log every TX/RX frame and show diagnostic sensors. Leave off for a normal install.",
-          "scan_interval": "How often Home Assistant reconnects, reads telemetry, and drains history. This does not start a live heart-rate or SpO2 measurement. Range 5 to 180. Default 15."
+          "scan_interval": "How often Home Assistant reconnects, reads telemetry, and drains history while awake. This does not start a live heart-rate or SpO2 measurement. Range 5 to 180. Default 15.",
+          "sleep_start": "Local time the sleep window begins (HH:MM or HH:MM:SS). Syncs slow down from this time. Default 22:00.",
+          "sleep_end": "Local time the sleep window ends (HH:MM or HH:MM:SS). Set equal to the start time to disable the sleep window. Default 07:00.",
+          "sleep_scan_interval": "How often Home Assistant reconnects during the sleep window. Range 5 to 180. Default 30.",
+          "step_sync": "Sync just before each quarter hour while awake so steps are counted. Turn off to save ring battery.",
+          "keep_history_forever": "Never delete stored nights. Overrides the number of days below.",
+          "history_retention_days": "Nights older than this are removed from the integration's stored history. Default 90. This does not change Home Assistant's recorder retention."
         }
       }
     }
   },
   "entity": {
     "button": {
-      "measure_and_sync": { "name": "Measure and sync" }
+      "measure_and_sync": { "name": "Measure and sync" },
+      "vibrate": { "name": "Vibrate (short)" },
+      "vibrate_long": { "name": "Vibrate (long)" },
+      "find_ring": { "name": "Find ring (light)" },
+      "probe_ppg": { "name": "Debug probe: raw PPG" },
+      "probe_accel": { "name": "Debug probe: accelerometer" },
+      "probe_workout": { "name": "Debug probe: workout" }
     },
     "binary_sensor": {
-      "sleep_in_progress": { "name": "Sleep in progress" }
+      "sleep_in_progress": { "name": "Sleep in progress" },
+      "case_charging": { "name": "Case charging" }
     },
     "sensor": {
       "battery": { "name": "Battery" },
@@ -48,23 +67,43 @@
       "hrv": { "name": "HRV" },
       "spo2": { "name": "SpO2" },
       "respiratory_rate": { "name": "Respiratory rate" },
+      "sleep_respiratory_rate": { "name": "Sleep respiratory rate" },
       "skin_temperature": { "name": "Skin temperature" },
       "skin_temperature_2": { "name": "Skin temperature 2" },
+      "ntc1_temperature": { "name": "Sensor temperature NTC1" },
+      "ntc2_temperature": { "name": "Sensor temperature NTC2" },
+      "last_ring_event": { "name": "Last ring event" },
       "charging": { "name": "Charging" },
       "in_case": { "name": "In case" },
       "battery_mv": { "name": "Battery voltage" },
       "ble_rssi": { "name": "Bluetooth RSSI" },
       "firmware": { "name": "Firmware" },
+      "model_number": { "name": "Model number" },
+      "serial_number": { "name": "Serial number" },
+      "hardware_revision": { "name": "Hardware revision" },
+      "manufacturer": { "name": "Manufacturer" },
+      "case_battery": { "name": "Case battery" },
       "generation": { "name": "Generation" },
       "last_sync": { "name": "Last sync" },
       "ble_source": { "name": "Bluetooth source" },
       "last_sleep_duration": { "name": "Last sleep duration" },
+      "sleep_deep": { "name": "Deep sleep (estimated)" },
+      "sleep_rem": { "name": "REM sleep (estimated)" },
+      "sleep_light": { "name": "Light sleep (estimated)" },
+      "sleep_awake": { "name": "Awake during sleep (estimated)" },
+      "sleep_start": { "name": "Sleep start" },
+      "sleep_end": { "name": "Sleep end" },
       "debug_sync_ok": { "name": "Debug sync ok" },
       "debug_last_error": { "name": "Debug last error" },
       "debug_frame_count": { "name": "Debug frame count" },
       "debug_unknown_opcodes": { "name": "Debug unknown opcodes" },
       "debug_last_rx": { "name": "Debug last RX" },
-      "debug_last_tx": { "name": "Debug last TX" }
+      "debug_last_tx": { "name": "Debug last TX" },
+      "debug_log": { "name": "Debug log" },
+      "work_mode": { "name": "Work mode" },
+      "history_confidence": { "name": "History confidence" },
+      "history_counter": { "name": "History counter" },
+      "history_motion": { "name": "History motion" }
     }
   }
 }

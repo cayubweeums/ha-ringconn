@@ -40,3 +40,12 @@ def test_coordinator_uses_configured_scan_interval() -> None:
     coordinator = (PKG / "coordinator.py").read_text()
     assert "scan_interval_minutes" in init
     assert "scan_interval_min" in coordinator
+
+
+def test_history_retention_days() -> None:
+    days = load_module("const").history_retention_days
+    assert days(None) == 90
+    assert days({"history_retention_days": 30}) == 30
+    assert days({"history_retention_days": "junk"}) == 90
+    assert days({"history_retention_days": 0}) == 1
+    assert days({"keep_history_forever": True, "history_retention_days": 30}) is None

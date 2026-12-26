@@ -16,9 +16,11 @@ CMD_AUTH_CHALLENGE = 0x01
 CMD_SYNC_OPEN = 0x02
 CMD_LIVE_MODE = 0x06
 CMD_FETCH = 0x07
+CMD_SENSOR_TEMP = 0x29
 CMD_LIVE_POLL = 0x95
 CMD_STATUS_QUERY = 0xD0
 CMD_HEARTBEAT_ACK = 0x91
+REPLY_SENSOR_TEMP = 0xA9
 
 LIVE_MODE_HR = 0x01
 LIVE_MODE_SPO2 = 0x02
@@ -36,6 +38,7 @@ RECORD_15 = 0x15
 RECORD_86 = 0x86
 RECORD_87 = 0x87
 RECORD_11 = 0x11
+RECORD_4E = 0x4E
 
 ACK_4C = bytes([0xCC, 0x00, 0x00])
 ACK_47 = bytes([0xC7, 0x00, 0x00])
@@ -43,9 +46,23 @@ ACK_4D = bytes([0xCD, 0x00, 0x00])
 ACK_50 = bytes([0xD0, 0x00, 0x00])
 ACK_11 = bytes([0x91, 0x00, 0x00])
 
+VIBRATE = bytes([0x0B, 0x03, 0x01, 0x64, 0x00])
+VIBRATE_LONG = bytes([0x0B, 0x03, 0x02, 0x64, 0x00])
+LED_ON = bytes([0x24, 0x01, 0x00])
+LED_OFF = bytes([0x24, 0x00, 0x00])
+
+# Debug probe frames. Every probe always sends STOP in a finally block so the
+# ring never streams until it times out on its own.
+PROBE_STOP = bytes([0x06, 0x00, 0x00])  # command_frame(0x06, 0x00)
+PPG_PROBE_START = bytes([CMD_SENSOR_TEMP, 0x00, 0x00])  # 29 00 00
+PPG_PROBE_STREAM = bytes([0x06, 0x05, 0x00])  # command_frame(0x06, 0x05)
+ACCEL_PROBE_START = bytes([0x23, 0x03, 0x00])
+WORKOUT_PROBE_START = bytes([0x06, 0x03, 0x07, 0x04, 0x00])  # cmd(0x06,0x03,b"\x07\x04")
+ACK_4E = bytes([0xCE, 0x00, 0x00])
+
 EPOCH_LEN = 23
 COUNTER_EPOCH = 1577793600
-CURSOR_EPOCH = 1577808000
+CURSOR_EPOCH = COUNTER_EPOCH  # one ring clock for cursor and records
 SM3_ABC = "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0"
 
 _SM3_IV = (
@@ -142,7 +159,8 @@ def xor_trailer(body: bytes) -> int:
 def command_frame(cmd: int, sub: int = 0x00, payload: bytes = b"") -> bytes:
     """Build a host command. Commands are not XOR-checksummed."""
     if payload:
-        return bytes([cmd, sub]) + payload + b"\x00" if sub == 0x00 and cmd != 0x01 else bytes([cmd]) + payload + b"\x00"
+        head = bytes([cmd]) if cmd == 0x01 else bytes([cmd, sub])
+        return head + payload + b"\x00"
     return bytes([cmd, sub, 0x00])
 
 
@@ -183,6 +201,10 @@ def decode_epoch(record: bytes) -> dict[str, int | float | None]:
         "confidence": record[6],
         "respiratory_rate": None if rr_raw == 0 else rr_raw / 8.0,
         "spo2": None if spo2 < 50 or spo2 > 100 else spo2,
+        # Five 30 s motion counts resting at 1 each, so 5 means perfectly still
+        # (ringlink Records.kt).
+        "motion": sum(record[10:15]),
+        "motion_slots": list(record[10:15]),
     }
 
 
@@ -212,6 +234,38 @@ def decode_4c_page(page: bytes) -> list[dict[str, int | float | None]]:
     return epochs
 
 
+RECORD_47_LEN = 47
+
+
+def decode_47_page(page: bytes) -> list[dict[str, int | float | bool | list[float]]]:
+    if not page or page[0] != RECORD_47:
+        raise ValueError("not a 0x47 page")
+    body = page[3:-1] if response_ok(page) else page[3:]
+    records = []
+    for offset in range(0, len(body) - (len(body) % RECORD_47_LEN), RECORD_47_LEN):
+        r = body[offset : offset + RECORD_47_LEN]
+        bits = int.from_bytes(r, "big")
+
+        def _temp(bit_offset: int) -> float:
+            return ((bits >> (RECORD_47_LEN * 8 - bit_offset - 10)) & 0x3FF) / 20.0
+
+        counter = int.from_bytes(r[0:4], "big")
+        records.append(
+            {
+                "counter": counter,
+                "unix": counter + COUNTER_EPOCH,
+                "subtype": r[4],
+                "battery": r[5] >> 1,
+                "active": bool(r[5] & 1),
+                "steps": int.from_bytes(r[6:8], "big"),
+                "active_time": r[8],
+                "outer_temps": [_temp(72 + i * 20) for i in range(15)],
+                "inner_temps": [_temp(82 + i * 20) for i in range(15)],
+            }
+        )
+    return records
+
+
 def decode_telemetry(frame: bytes) -> dict[str, int | float | bool | None]:
     if not frame or frame[0] not in (RECORD_10, RECORD_87):
         raise ValueError("not a telemetry descriptor")
@@ -224,6 +278,8 @@ def decode_telemetry(frame: bytes) -> dict[str, int | float | bool | None]:
     return {
         "battery": body[1],
         "charging": body[2] == 0x04,
+        # Raw work mode byte; 4 means the ring is on the charger.
+        "work_mode": body[2],
         "steps": int.from_bytes(body[4:6], "big"),
         "skin_temperature": int.from_bytes(body[6:8], "big", signed=True) / 10.0,
         "skin_temperature_2": int.from_bytes(body[8:10], "big", signed=True) / 10.0,
@@ -232,6 +288,36 @@ def decode_telemetry(frame: bytes) -> dict[str, int | float | bool | None]:
         "case_battery": None if case == 0xFF else case & 0x7F,
         "case_charging": False if case == 0xFF else bool(case & 0x80),
     }
+
+
+def decode_a9(frame: bytes) -> dict[str, float]:
+    """Decode a 0xA9 sensor temperature reply (ntc1/ntc2 in 0.1 C)."""
+    if not frame or frame[0] != REPLY_SENSOR_TEMP:
+        raise ValueError("not an 0xa9 reply")
+    if len(frame) != 10:
+        raise ValueError("0xa9 reply must be 10 bytes")
+    if not response_ok(frame):
+        raise ValueError("0xa9 xor mismatch")
+    return {
+        "ntc1": int.from_bytes(frame[1:3], "big", signed=True) / 10.0,
+        "ntc2": int.from_bytes(frame[3:5], "big", signed=True) / 10.0,
+    }
+
+
+def decode_50_page(page: bytes) -> dict[str, object]:
+    """Decode a 0x50 event-log page: no trailing XOR, whole 6-byte entries only."""
+    if not page or page[0] != RECORD_50:
+        raise ValueError("not a 0x50 page")
+    if len(page) < 3:
+        raise ValueError("0x50 page too short")
+    hidden = page[2]
+    body = page[3:]
+    entries: list[dict[str, int]] = []
+    for offset in range(0, len(body) - (len(body) % 6), 6):
+        entry = body[offset : offset + 6]
+        counter = int.from_bytes(entry[2:6], "big")
+        entries.append({"type": entry[0], "value": entry[1], "unix": counter + COUNTER_EPOCH})
+    return {"hidden": hidden, "entries": entries}
 
 
 def persist_then_ack(page: bytes, persist: Callable[[bytes], None]) -> bytes:
