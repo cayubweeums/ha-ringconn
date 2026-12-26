@@ -275,16 +275,20 @@ def decode_telemetry(frame: bytes) -> dict[str, int | float | bool | None]:
     if len(body) < 18:
         raise ValueError("telemetry too short")
     case = body[17]
+    in_case = case != 0xFF
+    # A Gen 3 sitting in its case reports mode 0, not 4, while its voltage and
+    # battery climb, so a powered case and a battery below full also count.
+    in_powered_case = in_case and case & 0x7F > 0 and body[1] < 100
     return {
         "battery": body[1],
-        "charging": body[2] == 0x04,
-        # Raw work mode byte; 4 means the ring is on the charger.
+        "charging": body[2] == 0x04 or in_powered_case,
+        # Raw work mode byte; older rings report 4 on the charger.
         "work_mode": body[2],
         "steps": int.from_bytes(body[4:6], "big"),
         "skin_temperature": int.from_bytes(body[6:8], "big", signed=True) / 10.0,
         "skin_temperature_2": int.from_bytes(body[8:10], "big", signed=True) / 10.0,
         "battery_mv": int.from_bytes(body[14:16], "big"),
-        "in_case": case != 0xFF,
+        "in_case": in_case,
         "case_battery": None if case == 0xFF else case & 0x7F,
         "case_charging": False if case == 0xFF else bool(case & 0x80),
     }

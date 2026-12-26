@@ -27,7 +27,7 @@ Each sync bonds the ring first (`pair()` through Home Assistant Bluetooth wrappe
 
 ## New in this version
 
-- **Sleep stages are estimates.** Awake / REM / light / deep minutes are computed in Home Assistant from heart rate, HRV and motion. The ring does not send stages, they will not match the RingConn app exactly, and they are not medical data.
+- **Sleep stages are estimates.** Awake / REM / light / deep minutes are computed in Home Assistant from heart rate, motion and time into the night. The ring does not send stages, they will not match the RingConn app exactly, and they are not medical data. [docs/SLEEP.md](docs/SLEEP.md) has the measured accuracy.
 - **New entities:** sleep stage minutes (deep / REM / light / awake), sleep start, sleep end, case battery, case charging, model number, serial number, hardware revision, manufacturer. See [docs/DASHBOARD.md](docs/DASHBOARD.md) for example dashboard cards.
 - **Steps is now a daily total.** The ring's step counter resets every 15 minutes; the integration accumulates readings and syncs just before each quarter hour. It is a lower bound: steps in the last minute of a quarter, and any quarter the ring is out of Bluetooth range, are not counted.
 - **Last sleep duration sensor attributes:** `stages` (list of `{stage, start, end}` in unix seconds), `deep_min`, `rem_min`, `light_min`, `awake_min`, `start_unix`, `end_unix`, and `history` (last 30 nights; no stage list).
@@ -48,9 +48,13 @@ Requires Home Assistant **2026.11+** (Marketplace replaced HACS).
 
 Bond, SM3 auth, and live telemetry were proven on Gen 3 `FR05.008` through a connectable proxy. History-derived HR/HRV/SpO2 stay empty until the ring has been worn and history pages arrive.
 
+## Staying connected
+
+The integration holds the Bluetooth link to the ring open (**Stay connected to the ring** in Configure, on by default), so vibrate, find and sync act without reconnecting. The **Connected** sensor shows whether the link is up. A ring that comes back into range is reconnected as soon as its broadcast is heard. Otherwise a dropped link is retried after 30 seconds, failed syncs after 1, 2, then every 5 minutes, and an adapter or proxy that connects but cannot pair is tried last. The link uses one connection slot, and its effect on ring battery life has not been measured; turn the option off to connect only when needed.
+
 ## Sync interval
 
-Home Assistant polls the ring every **15 minutes** by default. Each poll bonds, reads live telemetry, and drains history. It does not start a live heart-rate or SpO2 measurement; use **Measure and sync** for that.
+Home Assistant polls the ring every **15 minutes** by default. Each poll reads live telemetry and drains history. It does not start a live heart-rate or SpO2 measurement; use **Measure and sync** for that.
 
 To change the interval:
 
@@ -80,6 +84,18 @@ Debug mode also keeps a rolling **debug log** (up to 14 days) of every sync: raw
 - **Debug probe: workout** (60 s; press it while walking)
 
 The download contains health data and device identifiers, so share it with care.
+
+### Long-run event log
+
+Debug mode also records what the link and the ring did, one JSON object per line, in `/config/ringconn_logs/` (one file per day, kept 30 days, at most 200 MB): broadcasts, the adapters in range and their signal at each connection attempt, connects, failures, drops and why, keepalive replies, syncs and what triggered them, button commands, and every raw frame. The ring hands over history only once, so this is the only copy of the raw data.
+
+After a few days, copy the folder to a computer and run:
+
+```
+python tools/analyze_log.py ringconn_logs
+```
+
+It reports uptime, which adapter works, how fast reconnects happen, what the broadcast carries, battery drain and unknown frames. The files contain health data and the ring's Bluetooth address.
 
 ## Credits
 

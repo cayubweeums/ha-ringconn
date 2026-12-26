@@ -80,8 +80,8 @@ def fake_ring():
         return ring
 
     with (
-        patch(f"{COORDINATOR}._connectable_ble_device", return_value=(object(), "proxy", -60)),
-        patch(f"{COORDINATOR}.establish_connection", _connect),
+        patch("custom_components.ringconn.link._connectable_ble_device", return_value=(object(), "proxy", -60)),
+        patch("custom_components.ringconn.link.establish_connection", _connect),
         patch("custom_components.ringconn.session._NOTIFY_WAIT", 0.01),
     ):
         yield ring
@@ -171,7 +171,7 @@ async def test_sync_publishes_sleep_and_survives_reload(
         assert registry.async_get_entity_id(platform, "ringconn", f"{ADDRESS}_{key}"), key
 
     before = {key: _state(hass, key) for key in ("last_sleep_duration", "steps", "hrv_rmssd")}
-    with patch(f"{COORDINATOR}._connectable_ble_device", return_value=(None, None, None)):
+    with patch("custom_components.ringconn.link._connectable_ble_device", return_value=(None, None, None)):
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
         assert {key: _state(hass, key) for key in before} == before

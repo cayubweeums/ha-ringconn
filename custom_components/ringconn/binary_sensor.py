@@ -27,6 +27,9 @@ async def async_setup_entry(
             RingConnBinarySensor(
                 coordinator, "case_charging", BinarySensorDeviceClass.BATTERY_CHARGING
             ),
+            RingConnConnectedSensor(
+                coordinator, "connected", BinarySensorDeviceClass.CONNECTIVITY
+            ),
         ]
     )
 
@@ -56,3 +59,15 @@ class RingConnBinarySensor(CoordinatorEntity[RingConnCoordinator], BinarySensorE
     def is_on(self) -> bool | None:
         value = (self.coordinator.data or {}).get(self._key)
         return None if value is None else bool(value)
+
+
+class RingConnConnectedSensor(RingConnBinarySensor):
+    """Whether the link is up right now, so commands will act at once."""
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.link.connected

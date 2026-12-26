@@ -8,11 +8,11 @@ COORDINATOR = (
     Path(__file__).resolve().parents[1]
     / "custom_components"
     / "ringconn"
-    / "coordinator.py"
+    / "link.py"
 )
 
 
-def test_coordinator_resolves_connectable_scanners_before_connect() -> None:
+def test_link_resolves_connectable_scanners_before_connect() -> None:
     source = COORDINATOR.read_text(encoding="utf-8")
     assert "async_scanner_devices_by_address" in source
     assert "connectable=True" in source

@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant
 
 from .const import (
+    CONF_KEEP_CONNECTED,
     CONF_SLEEP_END,
     CONF_SLEEP_SCAN_INTERVAL,
     CONF_SLEEP_START,
     CONF_STEP_SYNC,
+    DEFAULT_KEEP_CONNECTED,
     DEFAULT_SLEEP_END,
     DEFAULT_SLEEP_START,
     DOMAIN,
@@ -36,6 +38,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: RingConnConfigEntry) -> 
         sleep_end=entry.options.get(CONF_SLEEP_END, DEFAULT_SLEEP_END),
         sleep_scan_interval_min=sleep_scan_interval_minutes(entry.options),
         step_sync=bool(entry.options.get(CONF_STEP_SYNC, True)),
+        keep_connected=bool(
+            entry.options.get(CONF_KEEP_CONNECTED, DEFAULT_KEEP_CONNECTED)
+        ),
         retention_days=history_retention_days(entry.options),
     )
     # Finish setup before the GATT session so the config flow cannot spin on BLE.
@@ -43,6 +48,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: RingConnConfigEntry) -> 
     await coordinator.async_restore()
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    entry.async_on_unload(coordinator.async_start_keepalive())
+    entry.async_on_unload(coordinator.async_start_watch())
+
+    async def _close(_event) -> None:
+        await coordinator.async_close()
+
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _close)
+    )
     hass.async_create_task(coordinator.async_refresh())
     return True
 
@@ -52,4 +66,7 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: RingConnConfigEntry) -> bool:
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        await entry.runtime_data.async_close()
+    return unloaded
