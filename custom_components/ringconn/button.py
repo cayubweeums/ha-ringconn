@@ -16,18 +16,33 @@ MEASURE_AND_SYNC = ButtonEntityDescription(
     translation_key="measure_and_sync",
 )
 
+VIBRATE = ButtonEntityDescription(
+    key="vibrate",
+    translation_key="vibrate",
+)
+
+FIND_RING = ButtonEntityDescription(
+    key="find_ring",
+    translation_key="find_ring",
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
     entry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    async_add_entities([RingConnMeasureButton(entry.runtime_data, MEASURE_AND_SYNC)])
+    coordinator = entry.runtime_data
+    async_add_entities(
+        [
+            RingConnMeasureButton(coordinator, MEASURE_AND_SYNC),
+            RingConnCommandButton(coordinator, VIBRATE, "vibrate"),
+            RingConnCommandButton(coordinator, FIND_RING, "find"),
+        ]
+    )
 
 
-class RingConnMeasureButton(CoordinatorEntity[RingConnCoordinator], ButtonEntity):
-    """Trigger documented live HR and SpO2, then the usual sync."""
-
+class _RingConnButton(CoordinatorEntity[RingConnCoordinator]):
     _attr_has_entity_name = True
 
     def __init__(
@@ -45,5 +60,25 @@ class RingConnMeasureButton(CoordinatorEntity[RingConnCoordinator], ButtonEntity
             model=coordinator.device_name,
         )
 
+
+class RingConnMeasureButton(_RingConnButton, ButtonEntity):
+    """Trigger documented live HR and SpO2, then the usual sync."""
+
     async def async_press(self) -> None:
         await self.coordinator.async_measure_and_sync()
+
+
+class RingConnCommandButton(_RingConnButton, ButtonEntity):
+    """Send a one-off ring command (vibrate, find), then sync as usual."""
+
+    def __init__(
+        self,
+        coordinator: RingConnCoordinator,
+        description: ButtonEntityDescription,
+        command: str,
+    ) -> None:
+        super().__init__(coordinator, description)
+        self._command = command
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_send(self._command)

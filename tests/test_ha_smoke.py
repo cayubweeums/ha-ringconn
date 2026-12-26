@@ -116,6 +116,18 @@ async def test_sync_publishes_sleep_and_survives_reload(
     assert float(_state(hass, "respiratory_rate")) == 14
     assert int(_state(hass, "steps")) == 300
 
+    from homeassistant.helpers import entity_registry as er
+
+    registry = er.async_get(hass)
+    for platform, key in (
+        ("sensor", "work_mode"),
+        ("sensor", "history_confidence"),
+        ("sensor", "history_counter"),
+        ("button", "vibrate"),
+        ("button", "find_ring"),
+    ):
+        assert registry.async_get_entity_id(platform, "ringconn", f"{ADDRESS}_{key}"), key
+
     before = {key: _state(hass, key) for key in ("last_sleep_duration", "steps", "hrv_rmssd")}
     with patch(f"{COORDINATOR}._connectable_ble_device", return_value=(None, None, None)):
         assert await hass.config_entries.async_reload(entry.entry_id)

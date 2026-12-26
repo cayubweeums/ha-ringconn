@@ -82,6 +82,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pages: list[str] = []
         self._store_loaded = False
         self._measure_next = False
+        self._command_next: str | None = None
         self._epochs: deque[dict] = deque(maxlen=sleep_session.BUFFER_MAX)
         self.sleep_history: list[dict] = []
         self._retention_days = retention_days
@@ -200,7 +201,9 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 source,
                 rssi,
             )
-            metrics = await session.run(measure=self._measure_next)
+            metrics = await session.run(
+                measure=self._measure_next, command=self._command_next
+            )
         except Exception as err:  # noqa: BLE001 - keep setup loaded on first BLE failure
             self.last_capture = capture
             return self._soft_fail(err)
@@ -278,6 +281,13 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.async_refresh()
         finally:
             self._measure_next = False
+
+    async def async_send(self, command: str) -> None:
+        self._command_next = command
+        try:
+            await self.async_refresh()
+        finally:
+            self._command_next = None
 
 
 def coordinator_debug_flag(options: dict[str, Any] | None) -> bool:

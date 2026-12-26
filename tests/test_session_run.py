@@ -157,6 +157,26 @@ def test_plain_sync_does_not_start_live_measure() -> None:
     assert not any(frame[0] in (0x06, 0x95, 0xD0) for frame in ring.writes)
 
 
+def test_vibrate_command_writes_the_frame_after_auth() -> None:
+    ring = FakeRing()
+    sess = session_mod.RingConnSession(
+        ring, address="F8:79:99:25:12:3C", persist_page=lambda _page: None
+    )
+    asyncio.run(asyncio.wait_for(sess.run(command="vibrate"), timeout=30))
+    assert protocol.VIBRATE in ring.writes
+
+
+def test_find_command_writes_led_on_then_off() -> None:
+    ring = FakeRing()
+    sess = session_mod.RingConnSession(
+        ring, address="F8:79:99:25:12:3C", persist_page=lambda _page: None, find_hold_s=0.0
+    )
+    asyncio.run(asyncio.wait_for(sess.run(command="find"), timeout=30))
+    assert protocol.LED_ON in ring.writes
+    assert protocol.LED_OFF in ring.writes
+    assert ring.writes.index(protocol.LED_ON) < ring.writes.index(protocol.LED_OFF)
+
+
 def test_measure_session_takes_live_hr_and_spo2_then_syncs() -> None:
     ring = FakeRing(live=True)
     sess = session_mod.RingConnSession(

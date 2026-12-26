@@ -32,6 +32,7 @@ Each sync bonds the ring first (`pair()` through Home Assistant Bluetooth wrappe
 - **Steps is now a daily total.** The ring's step counter resets every 15 minutes; the integration accumulates readings and syncs just before each quarter hour. It is a lower bound: steps in the last minute of a quarter, and any quarter the ring is out of Bluetooth range, are not counted.
 - **Last sleep duration sensor attributes:** `stages` (list of `{stage, start, end}` in unix seconds), `deep_min`, `rem_min`, `light_min`, `awake_min`, `start_unix`, `end_unix`, and `history` (last 30 nights; no stage list).
 - **Sleep history options:** "Keep sleep history forever" and "Days of sleep history to keep" (default 90) — this is the integration's own store. Sensors also have a state class, so Home Assistant keeps long-term statistics beyond the recorder's purge window.
+- **Ring buttons:** "Vibrate ring" (Gen 3 only) and "Find ring (light)" (LED on for 10 s). Both connect, send the command, then sync.
 - **Readings persist.** Sleep and history data survive integration reloads/updates and Home Assistant restarts.
 - **Sync caveat:** sleep and history data only arrive when the ring syncs. Close the official RingConn app first — it takes the data before this integration can.
 

@@ -43,6 +43,10 @@ ACK_4D = bytes([0xCD, 0x00, 0x00])
 ACK_50 = bytes([0xD0, 0x00, 0x00])
 ACK_11 = bytes([0x91, 0x00, 0x00])
 
+VIBRATE = bytes([0x0B, 0x03, 0x01, 0x64, 0x00])
+LED_ON = bytes([0x24, 0x01, 0x00])
+LED_OFF = bytes([0x24, 0x00, 0x00])
+
 EPOCH_LEN = 23
 COUNTER_EPOCH = 1577793600
 CURSOR_EPOCH = 1577808000
@@ -227,6 +231,8 @@ def decode_telemetry(frame: bytes) -> dict[str, int | float | bool | None]:
     return {
         "battery": body[1],
         "charging": body[2] == 0x04,
+        # Raw work mode byte; 4 means the ring is on the charger.
+        "work_mode": body[2],
         "steps": int.from_bytes(body[4:6], "big"),
         "skin_temperature": int.from_bytes(body[6:8], "big", signed=True) / 10.0,
         "skin_temperature_2": int.from_bytes(body[8:10], "big", signed=True) / 10.0,

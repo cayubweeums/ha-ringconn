@@ -40,7 +40,9 @@
   },
   "entity": {
     "button": {
-      "measure_and_sync": { "name": "Measure and sync" }
+      "measure_and_sync": { "name": "Measure and sync" },
+      "vibrate": { "name": "Vibrate ring" },
+      "find_ring": { "name": "Find ring (light)" }
     },
     "binary_sensor": {
       "sleep_in_progress": { "name": "Sleep in progress" },
@@ -80,7 +82,10 @@
       "debug_frame_count": { "name": "Debug frame count" },
       "debug_unknown_opcodes": { "name": "Debug unknown opcodes" },
       "debug_last_rx": { "name": "Debug last RX" },
-      "debug_last_tx": { "name": "Debug last TX" }
+      "debug_last_tx": { "name": "Debug last TX" },
+      "work_mode": { "name": "Work mode" },
+      "history_confidence": { "name": "History confidence" },
+      "history_counter": { "name": "History counter" }
     }
   }
 }

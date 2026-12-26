@@ -55,6 +55,9 @@ SENSORS: tuple[tuple[str, str | None, SensorDeviceClass | None, str | None], ...
     ("sleep_end", None, SensorDeviceClass.TIMESTAMP, "sleep_end"),
 )
 
+# Raw diagnostics: shown only when enabled in the entity registry.
+_DIAGNOSTIC_KEYS = ("work_mode", "history_confidence", "history_counter")
+
 _DEVICE_INFO_KEYS = ("model_number", "serial_number", "hardware_revision", "manufacturer")
 
 _MEASUREMENT_KEYS = (
@@ -93,6 +96,7 @@ async def async_setup_entry(
 ) -> None:
     coordinator: RingConnCoordinator = entry.runtime_data
     rows = list(SENSORS)
+    rows.extend((key, None, None, key) for key in _DIAGNOSTIC_KEYS)
     if coordinator.debug:
         rows.extend(DEBUG_SENSORS)
     async_add_entities(
@@ -102,7 +106,8 @@ async def async_setup_entry(
             unit,
             device_class,
             translation,
-            diagnostic=key in debug_sensor_keys(True),
+            diagnostic=key in debug_sensor_keys(True) or key in _DIAGNOSTIC_KEYS,
+            disabled_by_default=key in _DIAGNOSTIC_KEYS,
         )
         for key, unit, device_class, translation in rows
     )
@@ -119,6 +124,7 @@ class RingConnSensor(CoordinatorEntity[RingConnCoordinator], SensorEntity):
         device_class: SensorDeviceClass | None,
         translation: str | None,
         diagnostic: bool = False,
+        disabled_by_default: bool = False,
     ) -> None:
         super().__init__(coordinator)
         self._key = key
@@ -128,6 +134,8 @@ class RingConnSensor(CoordinatorEntity[RingConnCoordinator], SensorEntity):
         self._attr_device_class = device_class
         if diagnostic or key in _DEVICE_INFO_KEYS:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
+        if disabled_by_default:
+            self._attr_entity_registry_enabled_default = False
         # A state class is what makes HA keep long-term statistics, which
         # outlive the recorder's purge window.
         if key == "steps":

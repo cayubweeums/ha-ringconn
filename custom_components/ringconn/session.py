@@ -32,6 +32,9 @@ from .protocol import (
     RECORD_50,
     RECORD_86,
     RECORD_87,
+    LED_OFF,
+    LED_ON,
+    VIBRATE,
     WRITE_UUID,
     auth_response,
     command_frame,
@@ -70,6 +73,7 @@ class RingConnSession:
         live_settle_s: float = 10.0,
         live_poll_s: float = 2.0,
         live_polls: int = 6,
+        find_hold_s: float = 10.0,
     ) -> None:
         self._client = client
         self._address = address
@@ -79,6 +83,7 @@ class RingConnSession:
         self._live_settle_s = live_settle_s
         self._live_poll_s = live_poll_s
         self._live_polls = live_polls
+        self._find_hold_s = find_hold_s
         self._queue: asyncio.Queue[bytes] = asyncio.Queue()
         self._epochs: list[dict[str, Any]] = []
 
@@ -108,7 +113,7 @@ class RingConnSession:
             await self._persist_and_ack(frame)
         return frame
 
-    async def run(self, *, measure: bool = False) -> dict[str, Any]:
+    async def run(self, *, measure: bool = False, command: str | None = None) -> dict[str, Any]:
         paired = await pair_ble_client(self._client)
         if not paired:
             raise RuntimeError("RingConn LE bond failed")
@@ -126,6 +131,15 @@ class RingConnSession:
         auth_table = await self._expect(0x81)
         if auth_table is None:
             raise RuntimeError("RingConn auth response missing")
+
+        if command == "vibrate":
+            await self._write(VIBRATE)
+        elif command == "find":
+            try:
+                await self._write(LED_ON)
+                await asyncio.sleep(self._find_hold_s)
+            finally:
+                await self._write(LED_OFF)
 
         live = {"heart_rate": None, "spo2": None}
         if measure:
@@ -162,6 +176,8 @@ class RingConnSession:
             if live.get("spo2") is not None
             else (None if last is None else last.get("spo2")),
             "respiratory_rate": None if last is None else last.get("respiratory_rate"),
+            "history_confidence": None if last is None else last.get("confidence"),
+            "history_counter": None if last is None else last.get("counter"),
             "history_epochs": len(epochs),
             "paired": paired,
             # Drained epochs ride out on the result so the coordinator can keep

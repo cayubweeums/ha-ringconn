@@ -128,6 +128,14 @@ def test_decode_telemetry_reads_battery_steps_and_skin_temp() -> None:
     assert tel["in_case"] is False
 
 
+def test_decode_telemetry_returns_work_mode() -> None:
+    body = bytearray(19)
+    body[0] = 0x87
+    body[2] = 0x04  # on charger
+    frame = bytes(body) + bytes([xor_trailer(bytes(body))])
+    assert decode_telemetry(frame)["work_mode"] == 4
+
+
 def test_persist_then_ack_writes_before_returning_ack() -> None:
     stored: list[bytes] = []
 
