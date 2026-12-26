@@ -1,3 +1,21 @@
+## [0.5.0](https://github.com/cayubweeums/ha-ringconn/compare/v0.4.0...v0.5.0) (2026-12-26)
+
+### Features
+
+* daily step total, more ring readings, sleep-aware sync and debug capture ([04d4c10](https://github.com/cayubweeums/ha-ringconn/commit/04d4c10177cebec5b9742ec1eadf1be6a4da29fe))
+* publish case battery, case charging and Device Information ([8464381](https://github.com/cayubweeums/ha-ringconn/commit/8464381597e38091356e396a0d37c0e39d022a10))
+* **sleep:** estimated hypnogram, stored nights and retention options ([1cb2913](https://github.com/cayubweeums/ha-ringconn/commit/1cb2913b5a8ac7b8f8e69c4627b55c2baf350ad3))
+* vibrate and find-ring buttons, work mode and history diagnostics ([f0b2264](https://github.com/cayubweeums/ha-ringconn/commit/f0b226410b105dcdeafcdaeaa6b88f9026e9ed67))
+
+### Bug Fixes
+
+* **coordinator:** buffer history pages as they arrive ([82092cf](https://github.com/cayubweeums/ha-ringconn/commit/82092cf852e05b67d32f857805ab5cb7dd0e8970))
+* **coordinator:** keep last readings across updates and reloads ([de494c9](https://github.com/cayubweeums/ha-ringconn/commit/de494c963e62402a101846b7ab838b1d89166826))
+* **debug:** stop reporting handled opcodes as unknown ([e47949e](https://github.com/cayubweeums/ha-ringconn/commit/e47949eb195e6748b4fa6bcfb40e0ca4d43c935d))
+* **session:** stop dropping history pages; decode motion; end live mode ([f5b345b](https://github.com/cayubweeums/ha-ringconn/commit/f5b345b7fc46a239a02a29eb95b6de1e2c33f9d5))
+* **session:** write history pages to disk before ACKing them ([b9fe098](https://github.com/cayubweeums/ha-ringconn/commit/b9fe098b157f9daea58a3c72add1505dcdc6bbb0))
+* **steps:** build a daily total from the quarter-hour counter ([29ecdad](https://github.com/cayubweeums/ha-ringconn/commit/29ecdad19b8d0266f83ab736a26d1e313e0a8f93))
+
 ## [0.4.0](https://github.com/cayubweeums/ha-ringconn/compare/v0.3.0...v0.4.0) (2026-12-25)
 
 ### Features
