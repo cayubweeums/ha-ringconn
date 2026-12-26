@@ -28,6 +28,7 @@ from .debug import FrameCapture, debug_enabled
 from .protocol import RECORD_4C, decode_4c_page, generation_from_firmware
 from .session import RingConnSession
 from .snapshot import failure_snapshot, last_sync_now, restorable
+from .steps import fold_steps, next_poll_seconds
 
 _LOGGER = logging.getLogger(__name__)
 _STORE_VERSION = 1
@@ -84,6 +85,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.sleep_history: list[dict] = []
         self._retention_days = retention_days
         self._interval_s = scan_interval_min * 60
+        self._steps_state: dict | None = None
         self.last_capture = FrameCapture(enabled=False)
 
     async def async_restore(self) -> None:
@@ -98,6 +100,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._pages = list(stored.get("pages") or [])
             self._replay_persisted_pages()
             self.sleep_history = list(stored.get("sleep_history") or [])
+            self._steps_state = stored.get("steps_state")
             self.data = restorable(stored.get("last_data"))
         self._store_loaded = True
 
@@ -122,6 +125,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         payload: dict[str, Any] = {
             "pages": self._pages[-500:],
             "sleep_history": self.sleep_history,
+            "steps_state": self._steps_state,
             "last_data": restorable(data),
         }
         if self.debug:
@@ -143,6 +147,15 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return failure_snapshot(self.data, err, debug=self.debug)
 
     async def _async_update_data(self) -> dict[str, Any]:
+        try:
+            return await self._sync()
+        finally:
+            # The coordinator schedules the next run from this after we return.
+            self.update_interval = timedelta(
+                seconds=next_poll_seconds(time.time(), self._interval_s)
+            )
+
+    async def _sync(self) -> dict[str, Any]:
         await self._load_store()
         ble_device, source, rssi = _connectable_ble_device(self.hass, self.address)
         if ble_device is None:
@@ -219,6 +232,11 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for key in list(merged):
                 if str(key).startswith("debug_"):
                     merged.pop(key, None)
+        if metrics.get("steps") is not None:
+            self._steps_state = fold_steps(
+                self._steps_state, metrics["steps"], dt_util.now()
+            )
+            merged["steps"] = self._steps_state["total"]
         self._epochs.extend(drained)
         self._update_sleep(merged)
         await self._save_store(merged, capture)

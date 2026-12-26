@@ -59,7 +59,6 @@ _DEVICE_INFO_KEYS = ("model_number", "serial_number", "hardware_revision", "manu
 
 _MEASUREMENT_KEYS = (
     "battery",
-    "steps",
     "case_battery",
     "heart_rate",
     "hrv_rmssd",
@@ -131,7 +130,9 @@ class RingConnSensor(CoordinatorEntity[RingConnCoordinator], SensorEntity):
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
         # A state class is what makes HA keep long-term statistics, which
         # outlive the recorder's purge window.
-        if key in _MEASUREMENT_KEYS:
+        if key == "steps":
+            self._attr_state_class = SensorStateClass.TOTAL_INCREASING
+        elif key in _MEASUREMENT_KEYS:
             self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_device_info = DeviceInfo(
             connections={(CONNECTION_BLUETOOTH, coordinator.address)},
