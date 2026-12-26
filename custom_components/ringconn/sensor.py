@@ -34,11 +34,18 @@ SENSORS: tuple[tuple[str, str | None, SensorDeviceClass | None, str | None], ...
     ("battery_mv", "mV", None, "battery_mv"),
     ("ble_rssi", SIGNAL_STRENGTH_DECIBELS_MILLIWATT, SensorDeviceClass.SIGNAL_STRENGTH, None),
     ("firmware", None, None, "firmware"),
+    ("model_number", None, None, "model_number"),
+    ("serial_number", None, None, "serial_number"),
+    ("hardware_revision", None, None, "hardware_revision"),
+    ("manufacturer", None, None, "manufacturer"),
+    ("case_battery", PERCENTAGE, SensorDeviceClass.BATTERY, "case_battery"),
     ("generation", None, None, "generation"),
     ("last_sync", None, SensorDeviceClass.TIMESTAMP, None),
     ("ble_source", None, None, "ble_source"),
     ("last_sleep_duration", "min", None, "last_sleep_duration"),
 )
+
+_DEVICE_INFO_KEYS = ("model_number", "serial_number", "hardware_revision", "manufacturer")
 
 DEBUG_SENSORS: tuple[tuple[str, str | None, SensorDeviceClass | None, str | None], ...] = (
     ("debug_sync_ok", None, None, "debug_sync_ok"),
@@ -90,9 +97,9 @@ class RingConnSensor(CoordinatorEntity[RingConnCoordinator], SensorEntity):
         self._attr_translation_key = translation or key
         self._attr_native_unit_of_measurement = unit
         self._attr_device_class = device_class
-        if diagnostic:
+        if diagnostic or key in _DEVICE_INFO_KEYS:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        if key in {"battery", "steps", "heart_rate", "hrv_rmssd", "spo2", "respiratory_rate", "skin_temperature", "last_sleep_duration"}:
+        if key in {"battery", "steps", "heart_rate", "hrv_rmssd", "spo2", "respiratory_rate", "skin_temperature", "last_sleep_duration", "case_battery"}:
             self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_device_info = DeviceInfo(
             connections={(CONNECTION_BLUETOOTH, coordinator.address)},

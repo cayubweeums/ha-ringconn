@@ -47,6 +47,14 @@ from .protocol import (
 
 _LOGGER = logging.getLogger(__name__)
 _NOTIFY_WAIT = 8.0
+# Standard Device Information Service characteristics (assigned numbers).
+_DEVICE_INFO = {
+    "firmware": "00002a26",
+    "model_number": "00002a24",
+    "serial_number": "00002a25",
+    "hardware_revision": "00002a27",
+    "manufacturer": "00002a29",
+}
 
 
 class RingConnSession:
@@ -97,7 +105,7 @@ class RingConnSession:
             _LOGGER.info("pair attempted ok=%s", paired)
         await self._client.start_notify(NOTIFY_UUID, self._on_notify)
 
-        firmware = await self._read_firmware()
+        info = await self._read_device_info()
         await self._write(command_frame(CMD_AUTH_CHALLENGE))
         challenge_frame = await self._expect(0x81)
         if challenge_frame is None or len(challenge_frame) < 4:
@@ -117,7 +125,7 @@ class RingConnSession:
         epochs = await self._drain_history()
         last = _last_valid(epochs)
         result = {
-            "firmware": firmware,
+            **info,
             "battery": None if telemetry is None else telemetry.get("battery"),
             "steps": None if telemetry is None else telemetry.get("steps"),
             "skin_temperature": None
@@ -126,6 +134,11 @@ class RingConnSession:
             "charging": None if telemetry is None else telemetry.get("charging"),
             "in_case": None if telemetry is None else telemetry.get("in_case"),
             "battery_mv": None if telemetry is None else telemetry.get("battery_mv"),
+            "case_battery": None if telemetry is None else telemetry.get("case_battery"),
+            # Unknown, not "off", while the ring is out of the case.
+            "case_charging": telemetry.get("case_charging")
+            if telemetry is not None and telemetry.get("in_case")
+            else None,
             "skin_temperature_2": None
             if telemetry is None
             else telemetry.get("skin_temperature_2"),
@@ -146,18 +159,20 @@ class RingConnSession:
         result.update(self._capture.summary())
         return result
 
-    async def _read_firmware(self) -> str | None:
-        try:
-            raw = await self._client.read_gatt_char("00002a26-0000-1000-8000-00805f9b34fb")
-        except Exception:  # noqa: BLE001
-            return None
-        try:
-            text = bytes(raw).decode("ascii").strip("\x00")
-        except UnicodeDecodeError:
-            return None
-        if self._capture.enabled:
-            _LOGGER.info("firmware %s", text)
-        return text
+    async def _read_device_info(self) -> dict[str, str | None]:
+        info: dict[str, str | None] = {}
+        for key, short in _DEVICE_INFO.items():
+            try:
+                raw = await self._client.read_gatt_char(
+                    f"{short}-0000-1000-8000-00805f9b34fb"
+                )
+                text = bytes(raw).decode("ascii").strip("\x00") or None
+            except Exception:  # noqa: BLE001 - optional characteristic
+                text = None
+            info[key] = text
+            if text and self._capture.enabled and key != "serial_number":
+                _LOGGER.info("%s %s", key, text)
+        return info
 
     async def _expect(self, opcode: int) -> bytes | None:
         deadline = asyncio.get_event_loop().time() + _NOTIFY_WAIT

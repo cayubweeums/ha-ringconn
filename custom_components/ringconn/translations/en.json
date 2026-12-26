@@ -39,7 +39,8 @@
       "measure_and_sync": { "name": "Measure and sync" }
     },
     "binary_sensor": {
-      "sleep_in_progress": { "name": "Sleep in progress" }
+      "sleep_in_progress": { "name": "Sleep in progress" },
+      "case_charging": { "name": "Case charging" }
     },
     "sensor": {
       "battery": { "name": "Battery" },
@@ -55,6 +56,11 @@
       "battery_mv": { "name": "Battery voltage" },
       "ble_rssi": { "name": "Bluetooth RSSI" },
       "firmware": { "name": "Firmware" },
+      "model_number": { "name": "Model number" },
+      "serial_number": { "name": "Serial number" },
+      "hardware_revision": { "name": "Hardware revision" },
+      "manufacturer": { "name": "Manufacturer" },
+      "case_battery": { "name": "Case battery" },
       "generation": { "name": "Generation" },
       "last_sync": { "name": "Last sync" },
       "ble_source": { "name": "Bluetooth source" },

@@ -177,3 +177,43 @@ def test_measure_session_takes_live_hr_and_spo2_then_syncs() -> None:
     assert result["heart_rate"] == 68
     assert result["spo2"] == 97
     assert result["battery"] == 84
+
+
+def test_case_and_device_info_reach_the_result() -> None:
+    class CasedRing(FakeRing):
+        async def read_gatt_char(self, uuid):
+            if uuid.startswith("00002a25"):
+                return b"SN123\x00"
+            if uuid.startswith("00002a27"):
+                raise RuntimeError("characteristic missing")
+            return b"FR05.008"
+
+        async def write_gatt_char(self, uuid, frame: bytes, response: bool = True) -> None:
+            if frame[0] != protocol.CMD_FETCH:
+                await super().write_gatt_char(uuid, frame, response)
+                return
+            body = bytearray(19)
+            body[0] = 0x87
+            body[1] = 84
+            body[17] = 0x80 | 55  # in case, case charging, 55 %
+            self._cb(0, bytearray(_xor_frame(bytes(body))))
+
+    result = asyncio.run(
+        session_mod.RingConnSession(
+            CasedRing(), address="F8:79:99:25:12:3C", persist_page=lambda _page: None
+        ).run()
+    )
+    assert result["case_battery"] == 55
+    assert result["case_charging"] is True
+    assert result["serial_number"] == "SN123"
+    assert result["hardware_revision"] is None
+
+
+def test_case_charging_is_unknown_out_of_the_case() -> None:
+    result = asyncio.run(
+        session_mod.RingConnSession(
+            FakeRing(), address="F8:79:99:25:12:3C", persist_page=lambda _page: None
+        ).run()
+    )
+    assert result["case_battery"] is None
+    assert result["case_charging"] is None
