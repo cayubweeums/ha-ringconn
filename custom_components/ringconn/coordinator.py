@@ -14,9 +14,16 @@ from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
-from . import sleep_session
-from .const import DEFAULT_SCAN_INTERVAL_MIN, DOMAIN, MIN_CONNECT_RSSI, VALIDATED_GENERATION
+from . import sleep_history, sleep_session
+from .const import (
+    DEFAULT_HISTORY_RETENTION_DAYS,
+    DEFAULT_SCAN_INTERVAL_MIN,
+    DOMAIN,
+    MIN_CONNECT_RSSI,
+    VALIDATED_GENERATION,
+)
 from .debug import FrameCapture, debug_enabled
 from .protocol import RECORD_4C, decode_4c_page, generation_from_firmware
 from .session import RingConnSession
@@ -58,6 +65,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         name: str,
         debug: bool = False,
         scan_interval_min: int = DEFAULT_SCAN_INTERVAL_MIN,
+        retention_days: int | None = DEFAULT_HISTORY_RETENTION_DAYS,
     ) -> None:
         super().__init__(
             hass,
@@ -72,8 +80,10 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pages: list[str] = []
         self._store_loaded = False
         self._measure_next = False
-        self._sleep_vitals: deque[dict] = deque(maxlen=sleep_session.BUFFER_MAX)
-        self._posted_session_end: int | None = None
+        self._epochs: deque[dict] = deque(maxlen=sleep_session.BUFFER_MAX)
+        self.sleep_history: list[dict] = []
+        self._retention_days = retention_days
+        self._interval_s = scan_interval_min * 60
         self.last_capture = FrameCapture(enabled=False)
 
     async def async_restore(self) -> None:
@@ -87,7 +97,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if isinstance(stored, dict):
             self._pages = list(stored.get("pages") or [])
             self._replay_persisted_pages()
-            self._posted_session_end = stored.get("posted_session_end")
+            self.sleep_history = list(stored.get("sleep_history") or [])
             self.data = restorable(stored.get("last_data"))
         self._store_loaded = True
 
@@ -104,14 +114,14 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 epochs = decode_4c_page(page)
             except ValueError:
                 continue
-            self._sleep_vitals.extend(sleep_session.sleep_vitals(epochs))
+            self._epochs.extend(epochs)
 
     async def _save_store(
         self, data: dict[str, Any] | None, capture: FrameCapture
     ) -> None:
         payload: dict[str, Any] = {
             "pages": self._pages[-500:],
-            "posted_session_end": self._posted_session_end,
+            "sleep_history": self.sleep_history,
             "last_data": restorable(data),
         }
         if self.debug:
@@ -209,25 +219,33 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for key in list(merged):
                 if str(key).startswith("debug_"):
                     merged.pop(key, None)
-        if drained:
-            self._sleep_vitals.extend(sleep_session.sleep_vitals(drained))
-        interval_s = (
-            int(self.update_interval.total_seconds()) if self.update_interval else 0
-        )
-        sleep_state = sleep_session.observe(
-            list(self._sleep_vitals),
-            int(time.time()),
-            posted_end=self._posted_session_end,
-            stale_s=max(sleep_session.SLEEP_STALE_S, 2 * interval_s),
-        )
-        merged["sleep_in_progress"] = sleep_state["sleep_in_progress"]
-        completed = sleep_state["completed_session"]
-        if completed is not None:
-            self._posted_session_end = completed["end_unix"]
-            merged["last_sleep_duration"] = completed["duration_min"]
-            merged["last_sleep_session"] = completed
+        self._epochs.extend(drained)
+        self._update_sleep(merged)
         await self._save_store(merged, capture)
         return merged
+
+    def _update_sleep(self, data: dict[str, Any]) -> None:
+        now = int(time.time())
+        state = sleep_session.observe(
+            list(self._epochs),
+            now,
+            stale_s=max(sleep_session.SLEEP_STALE_S, 2 * self._interval_s),
+        )
+        data["sleep_in_progress"] = state["sleep_in_progress"]
+        self.sleep_history = sleep_history.merge(
+            self.sleep_history, state["sessions"], now, self._retention_days
+        )
+        if not self.sleep_history:
+            return
+        night = self.sleep_history[-1]
+        data["last_sleep_session"] = night
+        data["last_sleep_duration"] = night.get("asleep_min", night["duration_min"])
+        for stage in ("deep", "rem", "light", "awake"):
+            data[f"sleep_{stage}"] = night.get(f"{stage}_min")
+        for key in ("start", "end"):
+            data[f"sleep_{key}"] = dt_util.utc_from_timestamp(
+                night[f"{key}_unix"]
+            ).isoformat()
 
     async def async_measure_and_sync(self) -> None:
         self._measure_next = True

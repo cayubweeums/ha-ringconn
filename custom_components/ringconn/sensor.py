@@ -1,4 +1,8 @@
-"""RingConn sensors. Sleep stages are not published: they are not on the wire."""
+"""RingConn sensors.
+
+Sleep stages are not on the wire; the sleep_* values are estimates computed by
+sleep_stages.py from heart rate, HRV and motion.
+"""
 
 from __future__ import annotations
 
@@ -42,10 +46,36 @@ SENSORS: tuple[tuple[str, str | None, SensorDeviceClass | None, str | None], ...
     ("generation", None, None, "generation"),
     ("last_sync", None, SensorDeviceClass.TIMESTAMP, None),
     ("ble_source", None, None, "ble_source"),
-    ("last_sleep_duration", "min", None, "last_sleep_duration"),
+    ("last_sleep_duration", "min", SensorDeviceClass.DURATION, "last_sleep_duration"),
+    ("sleep_deep", "min", SensorDeviceClass.DURATION, "sleep_deep"),
+    ("sleep_rem", "min", SensorDeviceClass.DURATION, "sleep_rem"),
+    ("sleep_light", "min", SensorDeviceClass.DURATION, "sleep_light"),
+    ("sleep_awake", "min", SensorDeviceClass.DURATION, "sleep_awake"),
+    ("sleep_start", None, SensorDeviceClass.TIMESTAMP, "sleep_start"),
+    ("sleep_end", None, SensorDeviceClass.TIMESTAMP, "sleep_end"),
 )
 
 _DEVICE_INFO_KEYS = ("model_number", "serial_number", "hardware_revision", "manufacturer")
+
+_MEASUREMENT_KEYS = (
+    "battery",
+    "steps",
+    "case_battery",
+    "heart_rate",
+    "hrv_rmssd",
+    "spo2",
+    "respiratory_rate",
+    "skin_temperature",
+    "last_sleep_duration",
+    "sleep_deep",
+    "sleep_rem",
+    "sleep_light",
+    "sleep_awake",
+)
+# Compact per-night rows exposed as an attribute; the full store is larger than
+# the recorder's 16 KB attribute limit.
+_HISTORY_ROWS = 30
+_HISTORY_KEYS = ("start_unix", "end_unix", "asleep_min", "deep_min", "rem_min", "light_min", "awake_min")
 
 DEBUG_SENSORS: tuple[tuple[str, str | None, SensorDeviceClass | None, str | None], ...] = (
     ("debug_sync_ok", None, None, "debug_sync_ok"),
@@ -99,7 +129,9 @@ class RingConnSensor(CoordinatorEntity[RingConnCoordinator], SensorEntity):
         self._attr_device_class = device_class
         if diagnostic or key in _DEVICE_INFO_KEYS:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        if key in {"battery", "steps", "heart_rate", "hrv_rmssd", "spo2", "respiratory_rate", "skin_temperature", "last_sleep_duration", "case_battery"}:
+        # A state class is what makes HA keep long-term statistics, which
+        # outlive the recorder's purge window.
+        if key in _MEASUREMENT_KEYS:
             self._attr_state_class = SensorStateClass.MEASUREMENT
         self._attr_device_info = DeviceInfo(
             connections={(CONNECTION_BLUETOOTH, coordinator.address)},
@@ -112,12 +144,21 @@ class RingConnSensor(CoordinatorEntity[RingConnCoordinator], SensorEntity):
     def native_value(self):
         data = self.coordinator.data or {}
         value = data.get(self._key)
-        if self._key == "last_sync":
+        if self._attr_device_class == SensorDeviceClass.TIMESTAMP:
             return timestamp_native_value(value)
         return value
 
     @property
     def extra_state_attributes(self):
-        if self._key == "last_sleep_duration":
-            return (self.coordinator.data or {}).get("last_sleep_session")
-        return None
+        if self._key != "last_sleep_duration":
+            return None
+        night = (self.coordinator.data or {}).get("last_sleep_session")
+        if night is None:
+            return None
+        return {
+            **night,
+            "history": [
+                {key: row.get(key) for key in _HISTORY_KEYS}
+                for row in self.coordinator.sleep_history[-_HISTORY_ROWS:]
+            ],
+        }

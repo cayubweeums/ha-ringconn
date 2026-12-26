@@ -25,11 +25,15 @@
         "title": "RingConn options",
         "data": {
           "debug": "Debug mode",
-          "scan_interval": "Sync interval (minutes)"
+          "scan_interval": "Sync interval (minutes)",
+          "keep_history_forever": "Keep sleep history forever",
+          "history_retention_days": "Days of sleep history to keep"
         },
         "data_description": {
           "debug": "When on, log every TX/RX frame and show diagnostic sensors. Leave off for a normal install.",
-          "scan_interval": "How often Home Assistant reconnects, reads telemetry, and drains history. This does not start a live heart-rate or SpO2 measurement. Range 5 to 180. Default 15."
+          "scan_interval": "How often Home Assistant reconnects, reads telemetry, and drains history. This does not start a live heart-rate or SpO2 measurement. Range 5 to 180. Default 15.",
+          "keep_history_forever": "Never delete stored nights. Overrides the number of days below.",
+          "history_retention_days": "Nights older than this are removed from the integration's stored history. Default 90. This does not change Home Assistant's recorder retention."
         }
       }
     }
@@ -65,6 +69,12 @@
       "last_sync": { "name": "Last sync" },
       "ble_source": { "name": "Bluetooth source" },
       "last_sleep_duration": { "name": "Last sleep duration" },
+      "sleep_deep": { "name": "Deep sleep (estimated)" },
+      "sleep_rem": { "name": "REM sleep (estimated)" },
+      "sleep_light": { "name": "Light sleep (estimated)" },
+      "sleep_awake": { "name": "Awake during sleep (estimated)" },
+      "sleep_start": { "name": "Sleep start" },
+      "sleep_end": { "name": "Sleep end" },
       "debug_sync_ok": { "name": "Debug sync ok" },
       "debug_last_error": { "name": "Debug last error" },
       "debug_frame_count": { "name": "Debug frame count" },

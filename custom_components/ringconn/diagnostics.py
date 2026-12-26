@@ -23,4 +23,5 @@ async def async_get_config_entry_diagnostics(
         "frames": capture.frames,
         "unknown_opcodes": capture.unknown_opcodes,
         "data": coordinator.data or {},
+        "sleep_history": coordinator.sleep_history,
     }

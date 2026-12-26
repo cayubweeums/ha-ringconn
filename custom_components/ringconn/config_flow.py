@@ -14,12 +14,16 @@ from homeassistant.helpers.device_registry import format_mac
 
 from .const import (
     CONF_DEBUG,
+    CONF_HISTORY_RETENTION_DAYS,
+    CONF_KEEP_HISTORY_FOREVER,
     CONF_SCAN_INTERVAL,
+    MAX_HISTORY_RETENTION_DAYS,
     DEFAULT_NAME,
     DEFAULT_SCAN_INTERVAL_MIN,
     DOMAIN,
     MAX_SCAN_INTERVAL_MIN,
     MIN_SCAN_INTERVAL_MIN,
+    history_retention_days,
     scan_interval_minutes,
 )
 from .protocol import is_ringconn_name
@@ -112,6 +116,10 @@ class RingConnOptionsFlow(OptionsFlow):
             return self.async_create_entry(title="", data=user_input)
         current = bool(self.config_entry.options.get(CONF_DEBUG, False))
         interval = scan_interval_minutes(self.config_entry.options)
+        keep = bool(self.config_entry.options.get(CONF_KEEP_HISTORY_FOREVER, False))
+        days = history_retention_days(
+            {**self.config_entry.options, CONF_KEEP_HISTORY_FOREVER: False}
+        )
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
@@ -119,6 +127,10 @@ class RingConnOptionsFlow(OptionsFlow):
                     vol.Required(CONF_DEBUG, default=current): bool,
                     vol.Required(CONF_SCAN_INTERVAL, default=interval): vol.All(
                         vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL_MIN, max=MAX_SCAN_INTERVAL_MIN)
+                    ),
+                    vol.Required(CONF_KEEP_HISTORY_FOREVER, default=keep): bool,
+                    vol.Required(CONF_HISTORY_RETENTION_DAYS, default=days): vol.All(
+                        vol.Coerce(int), vol.Range(min=1, max=MAX_HISTORY_RETENTION_DAYS)
                     ),
                 }
             ),

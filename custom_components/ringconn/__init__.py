@@ -6,7 +6,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN, scan_interval_minutes
+from .const import DOMAIN, history_retention_days, scan_interval_minutes
 from .coordinator import RingConnCoordinator, coordinator_debug_flag
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
@@ -21,6 +21,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RingConnConfigEntry) -> 
         name=entry.data.get("name") or entry.title,
         debug=coordinator_debug_flag(entry.options),
         scan_interval_min=scan_interval_minutes(entry.options),
+        retention_days=history_retention_days(entry.options),
     )
     # Finish setup before the GATT session so the config flow cannot spin on BLE.
     entry.runtime_data = coordinator

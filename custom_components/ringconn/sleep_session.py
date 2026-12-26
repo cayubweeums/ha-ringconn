@@ -17,68 +17,65 @@ Facts this relies on (see docs/SOURCES.md):
 from __future__ import annotations
 
 from .protocol import COUNTER_EPOCH
+from .sleep_stages import hypnogram
 
 EPOCH_SECONDS = 150
 # "In progress" while the newest SpO2-measured epoch is recent. 300 s vitals
 # cadence x 6 gives margin for missed syncs without masking a wake. Callers
 # with long scan intervals pass a wider window (max of this and 2x interval).
 SLEEP_STALE_S = 1800
-# Consecutive-vitals gap that breaks a session: 3 x the 300 s cadence bridges
-# brief dropouts. Unbounded continuity is what produced RingLink's 32-hour
-# "night", so sessions must be gap-bounded, not just contiguous.
-SESSION_GAP_S = 900
+# SpO2 gap that ends a night. Brief wake-ups must not split it (ringlink merges
+# across 30 min); unbounded continuity produced RingLink's 32-hour "night".
+SESSION_GAP_S = 1800
 # A run needs >= ~40 min of vitals coverage before it is called a session;
 # stray single epochs (pocket measurements) should not post as sleep.
 MIN_SESSION_EPOCHS = 8
+# Sporadic daytime SpO2 readings can chain across gaps; the sleep program runs
+# at ~12 per hour, so require a third of that over the whole run.
+MIN_SPO2_PER_HOUR = 4
 # Window over which SpO2 coverage is counted for the duty-cycle witness.
 SLEEP_WINDOW_S = 3600
 # >= 6 SpO2-measured epochs per hour ~= half the 300 s program cadence; bridges
 # missed syncs without accepting daytime spontaneous measurements.
 MIN_SPO2_EPOCHS = 6
-# Bounded buffer of recent decoded vitals epochs (memory only; the raw pages
-# stay persisted by the coordinator's store).
+# Bounded buffer of recent decoded epochs (memory only; the raw pages stay
+# persisted by the coordinator's store). 4096 x 150 s is about a week.
 BUFFER_MAX = 4096
 
 _VITAL_KEYS = ("heart_rate", "hrv_rmssd", "spo2", "respiratory_rate")
 
 
-def is_sleep_vitals(epoch: dict) -> bool:
-    """Return True iff the epoch measured something beyond the idle template."""
-    return any(epoch.get(key) is not None for key in _VITAL_KEYS)
-
-
-def sleep_vitals(epochs: list[dict]) -> list[dict]:
-    return [epoch for epoch in epochs if is_sleep_vitals(epoch)]
+def _unix(epoch: dict) -> int:
+    return epoch["counter"] + COUNTER_EPOCH
 
 
 def group_sessions(vitals_epochs: list[dict]) -> list[list[dict]]:
-    """Split counter-ordered vitals epochs into sessions at gaps > SESSION_GAP_S."""
+    """Split counter-ordered epochs into sessions at gaps > SESSION_GAP_S."""
     sessions: list[list[dict]] = []
     current: list[dict] = []
-    prev_unix: int | None = None
     for epoch in vitals_epochs:
-        unix = epoch["counter"] + COUNTER_EPOCH
-        if prev_unix is not None and unix - prev_unix > SESSION_GAP_S:
-            if len(current) >= MIN_SESSION_EPOCHS:
-                sessions.append(current)
+        if current and _unix(epoch) - _unix(current[-1]) > SESSION_GAP_S:
+            sessions.append(current)
             current = []
         current.append(epoch)
-        prev_unix = unix
-    if len(current) >= MIN_SESSION_EPOCHS:
-        sessions.append(current)
-    return sessions
+    sessions.append(current)
+    return [run for run in sessions if len(run) >= MIN_SESSION_EPOCHS]
 
 
 def summarize(session_epochs: list[dict]) -> dict:
-    """Return the posted summary of one session: window plus measured aggregates."""
-    first = session_epochs[0]["counter"] + COUNTER_EPOCH
-    last = session_epochs[-1]["counter"] + COUNTER_EPOCH
+    """Return one session: window, estimated stages and measured aggregates."""
+    first = _unix(session_epochs[0])
+    last = _unix(session_epochs[-1])
     summary: dict = {
         "start_unix": first,
         "end_unix": last + EPOCH_SECONDS,
         "duration_min": round((last - first + EPOCH_SECONDS) / 60.0, 1),
         "epochs": len(session_epochs),
+        **hypnogram(session_epochs),
     }
+    summary["asleep_min"] = round(
+        summary["deep_min"] + summary["rem_min"] + summary["light_min"], 1
+    )
     for key in _VITAL_KEYS:
         values = [e[key] for e in session_epochs if e.get(key) is not None]
         if values:
@@ -89,32 +86,22 @@ def summarize(session_epochs: list[dict]) -> dict:
 
 
 def observe(
-    vitals_epochs: list[dict],
-    now_unix: int,
-    *,
-    posted_end: int | None = None,
-    stale_s: int = SLEEP_STALE_S,
+    epochs: list[dict], now_unix: int, *, stale_s: int = SLEEP_STALE_S
 ) -> dict:
-    """Return {"sleep_in_progress": bool, "completed_session": dict | None}.
+    """Return {"sleep_in_progress": bool, "sessions": [summary, ...]}.
 
-    completed_session is the most recent *ended* session that qualifies as sleep
-    (gap-bounded run with SpO2-program coverage) and has not been posted yet;
-    it is None when the run is still going, too short, or already posted.
+    Sessions are bounded by the SpO2 program (the ring's sleep marker); every
+    epoch inside those bounds feeds the stages. An ongoing night is included
+    and simply grows on later syncs.
     """
-    epochs = sorted(vitals_epochs, key=lambda e: e["counter"])
-    spo2_unix = [
-        e["counter"] + COUNTER_EPOCH for e in epochs if e.get("spo2") is not None
-    ]
-    fresh = [u for u in spo2_unix if now_unix - u <= stale_s]
-    in_window = [u for u in fresh if now_unix - u <= SLEEP_WINDOW_S]
-    logging_sleep = len(in_window) >= MIN_SPO2_EPOCHS
+    ordered = sorted({e["counter"]: e for e in epochs}.values(), key=_unix)
+    spo2 = [e for e in ordered if e.get("spo2") is not None]
+    recent = [e for e in spo2 if now_unix - _unix(e) <= min(stale_s, SLEEP_WINDOW_S)]
 
-    completed = None
-    for run in group_sessions(epochs):
-        last_unix = run[-1]["counter"] + COUNTER_EPOCH
-        ended = now_unix - last_unix >= SESSION_GAP_S
-        run_spo2 = sum(1 for e in run if e.get("spo2") is not None)
-        end_unix = last_unix + EPOCH_SECONDS
-        if ended and run_spo2 >= MIN_SPO2_EPOCHS and end_unix != posted_end:
-            completed = summarize(run)
-    return {"sleep_in_progress": logging_sleep, "completed_session": completed}
+    sessions = []
+    for run in group_sessions(spo2):
+        start, end = _unix(run[0]), _unix(run[-1])
+        if len(run) * 3600 < MIN_SPO2_PER_HOUR * (end - start + EPOCH_SECONDS):
+            continue
+        sessions.append(summarize([e for e in ordered if start <= _unix(e) <= end]))
+    return {"sleep_in_progress": len(recent) >= MIN_SPO2_EPOCHS, "sessions": sessions}

@@ -19,20 +19,13 @@ def _epoch_at(unix: int, *, hr=None, hrv=None, spo2=None, rr=None) -> dict:
     }
 
 
-def test_classification_is_structural_not_value_banded() -> None:
-    # #39: a sub-87% desaturation still carries sleep data; the old value-gate
-    # dropped the whole epoch. Any measured vital counts, sentinels do not.
-    assert sleep_session.is_sleep_vitals(_epoch_at(1000, hr=52, spo2=85))
-    assert sleep_session.is_sleep_vitals(_epoch_at(1000, hrv=40))
-    assert not sleep_session.is_sleep_vitals(_epoch_at(1000))  # idle template
-
-
 def test_sessions_break_at_gaps_not_just_contiguity() -> None:
     # RingLink's unbounded continuity produced a 32-hour "night"; gaps must
     # break sessions even though epochs are individually valid.
     night = [_epoch_at(1000 + i * 300, hr=55) for i in range(10)]
     assert len(sleep_session.group_sessions(night)) == 1
-    second = [_epoch_at(4900 + i * 300, hr=55) for i in range(10)]  # 1200 s gap
+    start = 1000 + 9 * 300 + sleep_session.SESSION_GAP_S + 300
+    second = [_epoch_at(start + i * 300, hr=55) for i in range(10)]
     assert len(sleep_session.group_sessions(night + second)) == 2
 
 
@@ -64,18 +57,23 @@ def test_daytime_wear_does_not_post_as_sleep() -> None:
     daytime = [_epoch_at(1000 + i * 150, hr=72) for i in range(40)]
     state = sleep_session.observe(daytime, now_unix=1000 + 40 * 150)
     assert not state["sleep_in_progress"]
-    assert state["completed_session"] is None
+    assert state["sessions"] == []
 
 
-def test_completed_session_posts_once() -> None:
-    night = [_epoch_at(1000 + i * 300, hr=55, spo2=95 if i % 2 == 0 else None) for i in range(20)]
-    # Run ended: last epoch is older than SESSION_GAP_S ago.
-    now = night[-1]["counter"] + protocol.COUNTER_EPOCH + sleep_session.SESSION_GAP_S + 1
-    first = sleep_session.observe(night, now_unix=now)
-    assert first["completed_session"] is not None
-    assert first["completed_session"]["epochs"] == 20
-    # Same end posted again -> no duplicate.
-    again = sleep_session.observe(
-        night, now_unix=now + 600, posted_end=first["completed_session"]["end_unix"]
-    )
-    assert again["completed_session"] is None
+def test_sporadic_daytime_spo2_is_not_a_night() -> None:
+    spot = [_epoch_at(1000 + i * 1500, hr=72, spo2=97) for i in range(30)]
+    assert sleep_session.observe(spot, now_unix=100_000)["sessions"] == []
+
+
+def test_daytime_heart_rate_does_not_stretch_the_night() -> None:
+    day = [_epoch_at(1000 + i * 150, hr=75) for i in range(100)]
+    start = 1000 + 100 * 150
+    night = [
+        _epoch_at(start + i * 150, hr=55, spo2=95 if i % 2 == 0 else None)
+        for i in range(41)
+    ]
+    [session] = sleep_session.observe(day + night, now_unix=start + 9000)["sessions"]
+    assert session["start_unix"] == start
+    assert session["epochs"] == 41
+    total = session["asleep_min"] + session["awake_min"]
+    assert round(total, 1) == session["duration_min"]
