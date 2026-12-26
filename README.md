@@ -25,6 +25,16 @@ History page ACKs are destructive. This integration persists each page before AC
 
 Each sync bonds the ring first (`pair()` through Home Assistant Bluetooth wrappers), then enables notifications. The CCCD write that starts notifications needs that bond; enabling notify first returns Insufficient authentication.
 
+## New in this version
+
+- **Sleep stages are estimates.** Awake / REM / light / deep minutes are computed in Home Assistant from heart rate, HRV and motion. The ring does not send stages, they will not match the RingConn app exactly, and they are not medical data.
+- **New entities:** sleep stage minutes (deep / REM / light / awake), sleep start, sleep end, case battery, case charging, model number, serial number, hardware revision, manufacturer. See [docs/DASHBOARD.md](docs/DASHBOARD.md) for example dashboard cards.
+- **Steps is now a daily total.** The ring's step counter resets every 15 minutes; the integration accumulates readings and syncs just before each quarter hour. It is a lower bound: steps in the last minute of a quarter, and any quarter the ring is out of Bluetooth range, are not counted.
+- **Last sleep duration sensor attributes:** `stages` (list of `{stage, start, end}` in unix seconds), `deep_min`, `rem_min`, `light_min`, `awake_min`, `start_unix`, `end_unix`, and `history` (last 30 nights; no stage list).
+- **Sleep history options:** "Keep sleep history forever" and "Days of sleep history to keep" (default 90) — this is the integration's own store. Sensors also have a state class, so Home Assistant keeps long-term statistics beyond the recorder's purge window.
+- **Readings persist.** Sleep and history data survive integration reloads/updates and Home Assistant restarts.
+- **Sync caveat:** sleep and history data only arrive when the ring syncs. Close the official RingConn app first — it takes the data before this integration can.
+
 ## Install (Home Assistant Marketplace)
 
 Requires Home Assistant **2026.11+** (Marketplace replaced HACS).
