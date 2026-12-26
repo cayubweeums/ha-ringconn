@@ -1,3 +1,14 @@
+## [0.6.0](https://github.com/cayubweeums/ha-ringconn/compare/v0.5.0...v0.6.0) (2026-12-26)
+
+### Features
+
+* estimate sleep stages with a model trained on two open datasets ([432f0de](https://github.com/cayubweeums/ha-ringconn/commit/432f0de696ff37f2a894f29ea9c76e2ae2a50f73))
+* reconnect when the ring is heard again and record a long-run event log ([a3b20f1](https://github.com/cayubweeums/ha-ringconn/commit/a3b20f14a125577eb801f827f810b25d65b8bef8))
+
+### Bug Fixes
+
+* hold the ring link open and fail over between Bluetooth adapters ([10558ae](https://github.com/cayubweeums/ha-ringconn/commit/10558ae3ad46618451723312b032a2d3aab1b446))
+
 ## [0.5.0](https://github.com/cayubweeums/ha-ringconn/compare/v0.4.0...v0.5.0) (2026-12-26)
 
 ### Features
