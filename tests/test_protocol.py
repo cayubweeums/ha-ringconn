@@ -273,3 +273,11 @@ def test_decode_50_page_rejects_other_opcodes() -> None:
         assert "0x50" in str(err)
     else:
         raise AssertionError("expected ValueError")
+
+
+def test_charging_in_case_and_not_when_worn() -> None:
+    """Frames captured off a Gen 3: it reports work mode 0 while in the case."""
+    cased = decode_telemetry(bytes.fromhex("875b0000000000f100f10000000011250b640087"))
+    assert cased["in_case"] is True and cased["charging"] is True
+    worn = decode_telemetry(bytes.fromhex("875a00000000015201500000000010930bff00a8"))
+    assert worn["charging"] is False

@@ -1,34 +1,37 @@
-"""Poll a RingConn through whichever HA Bluetooth scanner hears it best."""
+"""Sync a RingConn and hold its Bluetooth link."""
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import time
 from collections import deque
+from collections.abc import Callable
 from datetime import time as time_t, timedelta
 from typing import Any
 
-from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
-
-from homeassistant.components import bluetooth
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from . import sleep_history, sleep_session
 from .const import (
     DEFAULT_HISTORY_RETENTION_DAYS,
+    DEFAULT_KEEP_CONNECTED,
     DEFAULT_SCAN_INTERVAL_MIN,
     DEFAULT_SLEEP_END,
     DEFAULT_SLEEP_START,
     DOMAIN,
-    MIN_CONNECT_RSSI,
+    KEEPALIVE_INTERVAL,
+    RECONNECT_DELAY_S,
+    RETRY_S,
     VALIDATED_GENERATION,
     parse_time_of_day,
 )
 from .debug import FrameCapture, DebugLog, debug_enabled, json_safe
+from .link import RingLink
 from .protocol import (
     RECORD_47,
     RECORD_4C,
@@ -38,35 +41,11 @@ from .protocol import (
     decode_50_page,
     generation_from_firmware,
 )
-from .session import RingConnSession
 from .snapshot import failure_snapshot, last_sync_now, restorable
 from .steps import fold_steps, next_poll_seconds
 
 _LOGGER = logging.getLogger(__name__)
 _STORE_VERSION = 1
-
-
-def _connectable_ble_device(hass: HomeAssistant, address: str):
-    """Return the BLE device from the strongest connectable scanner that heard it."""
-    rows = bluetooth.async_scanner_devices_by_address(
-        hass, address, connectable=True
-    )
-    if not rows:
-        return None, None, None
-
-    def _rssi(row: Any) -> int:
-        adv = getattr(row, "advertisement", None)
-        value = getattr(adv, "rssi", None)
-        if value is None:
-            value = getattr(getattr(row, "ble_device", None), "rssi", None)
-        return -999 if value is None else int(value)
-
-    best = max(rows, key=_rssi)
-    ble_device = getattr(best, "ble_device", None)
-    scanner = getattr(best, "scanner", None)
-    source = getattr(scanner, "source", None) or getattr(ble_device, "source", None)
-    rssi = _rssi(best)
-    return ble_device, source, None if ble_device is None or rssi == -999 else rssi
 
 
 class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -82,6 +61,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         sleep_end: str | time_t = DEFAULT_SLEEP_END,
         sleep_scan_interval_min: int = 30,
         step_sync: bool = True,
+        keep_connected: bool = DEFAULT_KEEP_CONNECTED,
         retention_days: int | None = DEFAULT_HISTORY_RETENTION_DAYS,
     ) -> None:
         super().__init__(
@@ -116,6 +96,57 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._step_sync = step_sync
         self._steps_state: dict | None = None
         self.last_capture = FrameCapture(enabled=False)
+        self.keep_connected = keep_connected
+        self._failures = 0
+        self._last_error: str | None = None
+        self._cancel_reconnect: Callable[[], None] | None = None
+        self.link = RingLink(
+            hass,
+            address=self.address,
+            name=name or self.address,
+            persist_page=self._persist_page,
+            flush_pages=self._flush_pages,
+            on_change=self.async_update_listeners,
+            on_drop=self._schedule_reconnect,
+        )
+
+    def async_start_keepalive(self) -> Callable[[], None]:
+        return async_track_time_interval(self.hass, self._keepalive, KEEPALIVE_INTERVAL)
+
+    async def _keepalive(self, _now: Any = None) -> None:
+        if not self.link.connected or self.link.lock.locked():
+            return
+        async with self.link.lock:
+            session = self.link.session
+            if session is None:
+                return
+            try:
+                await session.keepalive()
+            except Exception as err:  # noqa: BLE001 - a dead link, reconnect it
+                _LOGGER.debug("keepalive failed: %s", err)
+                await self.link.drop()
+                self._schedule_reconnect()
+
+    def _schedule_reconnect(self) -> None:
+        if not self.keep_connected or self.hass.is_stopping:
+            return
+
+        @callback
+        def _reconnect(_now: Any) -> None:
+            self._cancel_reconnect = None
+            self.hass.async_create_task(self.async_request_refresh())
+
+        if self._cancel_reconnect is None:
+            self._cancel_reconnect = async_call_later(
+                self.hass, RECONNECT_DELAY_S, _reconnect
+            )
+
+    async def async_close(self) -> None:
+        """Release the ring and its adapter slot."""
+        if self._cancel_reconnect is not None:
+            self._cancel_reconnect()
+            self._cancel_reconnect = None
+        await self.link.drop()
 
     async def async_restore(self) -> None:
         """Load persisted state before entities exist so they never start unknown."""
@@ -242,72 +273,43 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return await self._sync()
         finally:
             # The coordinator schedules the next run from this after we return.
-            self.update_interval = timedelta(
-                seconds=next_poll_seconds(
-                    dt_util.now(),
-                    self._interval_s,
-                    self._sleep_interval_s,
-                    self._sleep_start,
-                    self._sleep_end,
-                    self._step_sync,
-                )
+            seconds = next_poll_seconds(
+                dt_util.now(),
+                self._interval_s,
+                self._sleep_interval_s,
+                self._sleep_start,
+                self._sleep_end,
+                self._step_sync,
             )
+            if self._failures:
+                # Try again soon instead of waiting out the whole interval.
+                retry = RETRY_S[min(self._failures, len(RETRY_S)) - 1]
+                seconds = min(seconds, retry)
+            self.update_interval = timedelta(seconds=seconds)
 
     async def _sync(self) -> dict[str, Any]:
         await self._load_store()
-        ble_device, source, rssi = _connectable_ble_device(self.hass, self.address)
-        if ble_device is None:
-            err = UpdateFailed(
-                f"RingConn {self.address} not seen by any connectable Bluetooth adapter/proxy"
-            )
-            await self._record_debug_entry(self._debug_kind(), str(err), None)
-            return self._soft_fail(err)
-        if rssi is not None and int(rssi) < MIN_CONNECT_RSSI:
-            err = UpdateFailed(
-                f"RingConn {self.address} RSSI {rssi} dBm below {MIN_CONNECT_RSSI}"
-            )
-            await self._record_debug_entry(self._debug_kind(), str(err), None)
-            return self._soft_fail(err)
-        client = None
         capture = FrameCapture(enabled=self.debug)
-        sync_error: str | None = None
         try:
-            client = await establish_connection(
-                BleakClientWithServiceCache,
-                ble_device,
-                self.device_name or self.address,
-                max_attempts=3,
-                ble_device_callback=lambda: _connectable_ble_device(
-                    self.hass, self.address
-                )[0],
-            )
-            session = RingConnSession(
-                client,
-                address=self.address,
-                persist_page=self._persist_page,
-                flush_pages=self._flush_pages,
-                capture=capture,
-            )
-            _LOGGER.info(
-                "connect %s source=%s rssi=%s",
-                self.address,
-                source,
-                rssi,
-            )
-            metrics = await session.run(
-                measure=self._measure_next, command=self._command_next
-            )
+            async with self.link.lock:
+                try:
+                    metrics = await self._run_session(capture)
+                finally:
+                    if not self.keep_connected:
+                        await self.link.drop()
         except Exception as err:  # noqa: BLE001 - keep setup loaded on first BLE failure
-            sync_error = str(err)
+            self._failures += 1
+            self._last_error = str(err)
             self.last_capture = capture
-            await self._record_debug_entry(self._debug_kind(), sync_error, None, capture.timed_frames())
+            await self._record_debug_entry(
+                self._debug_kind(), str(err), None, capture.timed_frames()
+            )
             return self._soft_fail(err)
         finally:
-            if client is not None:
-                # A failed disconnect must not throw away a finished sync.
-                with contextlib.suppress(Exception):
-                    await client.disconnect()
             await self._save_store(self.data)
+        self._failures = 0
+        self._last_error = None
+        source, rssi = self.link.source, self.link.rssi
         self.last_capture = capture
         generation = generation_from_firmware(metrics.get("firmware"))
         prior = self.data or {}
@@ -357,6 +359,20 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._record_debug_entry(self._debug_kind(), None, merged, capture.timed_frames())
         return merged
 
+    async def _run_session(self, capture: FrameCapture) -> dict[str, Any]:
+        """Sync over the open link, reconnecting once if it turns out to be dead."""
+        while True:
+            reused = self.link.connected
+            session = await self.link.ensure(capture)
+            try:
+                return await session.run(
+                    measure=self._measure_next, command=self._command_next
+                )
+            except Exception:
+                await self.link.drop()
+                if not reused:
+                    raise
+
     def _debug_kind(self) -> str:
         """Probe kinds map straight onto debug-log entry kinds."""
         command = self._command_next or ""
@@ -400,13 +416,45 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.async_refresh()
         finally:
             self._measure_next = False
+        self._raise_last_error()
 
     async def async_send(self, command: str) -> None:
-        self._command_next = command
+        if command.startswith("probe_"):
+            self._command_next = command
+            try:
+                await self.async_refresh()
+            finally:
+                self._command_next = None
+            self._raise_last_error()
+            return
         try:
-            await self.async_refresh()
-        finally:
-            self._command_next = None
+            # An open link takes the command at once, even in the middle of a sync.
+            if self.keep_connected and self.link.session is not None:
+                try:
+                    await self.link.session.send(command)
+                    return
+                except Exception as err:  # noqa: BLE001 - reconnect and resend
+                    _LOGGER.debug("command on open link failed: %s", err)
+            async with self.link.lock:
+                if self.link.session is not None and not self.link.connected:
+                    await self.link.drop()
+                session = await self.link.ensure(FrameCapture(enabled=self.debug))
+                try:
+                    await session.send(command)
+                except Exception:
+                    await self.link.drop()
+                    session = await self.link.ensure(FrameCapture(enabled=self.debug))
+                    await session.send(command)
+                finally:
+                    if not self.keep_connected:
+                        await self.link.drop()
+        except Exception as err:
+            # Surfaces in the UI and stops the automation that pressed the button.
+            raise HomeAssistantError(f"RingConn {command} failed: {err}") from err
+
+    def _raise_last_error(self) -> None:
+        if self._last_error:
+            raise HomeAssistantError(f"RingConn sync failed: {self._last_error}")
 
 
 def coordinator_debug_flag(options: dict[str, Any] | None) -> bool:

@@ -29,6 +29,7 @@
           "sleep_start": "Sleep start time",
           "sleep_end": "Sleep end time",
           "sleep_scan_interval": "Sync interval during sleep (minutes)",
+          "keep_connected": "Stay connected to the ring",
           "step_sync": "Sync steps while awake",
           "keep_history_forever": "Keep sleep history forever",
           "history_retention_days": "Days of sleep history to keep"
@@ -39,6 +40,7 @@
           "sleep_start": "Local time the sleep window begins (HH:MM or HH:MM:SS). Syncs slow down from this time. Default 22:00.",
           "sleep_end": "Local time the sleep window ends (HH:MM or HH:MM:SS). Set equal to the start time to disable the sleep window. Default 07:00.",
           "sleep_scan_interval": "How often Home Assistant reconnects during the sleep window. Range 5 to 180. Default 30.",
+          "keep_connected": "Hold the Bluetooth link open so buttons and notifications act at once. Uses one connection slot on an adapter or proxy and may use more ring battery. Turn off to connect only when syncing or sending a command.",
           "step_sync": "Sync just before each quarter hour while awake so steps are counted. Turn off to save ring battery.",
           "keep_history_forever": "Never delete stored nights. Overrides the number of days below.",
           "history_retention_days": "Nights older than this are removed from the integration's stored history. Default 90. This does not change Home Assistant's recorder retention."
@@ -58,7 +60,8 @@
     },
     "binary_sensor": {
       "sleep_in_progress": { "name": "Sleep in progress" },
-      "case_charging": { "name": "Case charging" }
+      "case_charging": { "name": "Case charging" },
+      "connected": { "name": "Connected" }
     },
     "sensor": {
       "battery": { "name": "Battery" },

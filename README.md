@@ -48,9 +48,13 @@ Requires Home Assistant **2026.11+** (Marketplace replaced HACS).
 
 Bond, SM3 auth, and live telemetry were proven on Gen 3 `FR05.008` through a connectable proxy. History-derived HR/HRV/SpO2 stay empty until the ring has been worn and history pages arrive.
 
+## Staying connected
+
+The integration holds the Bluetooth link to the ring open (**Stay connected to the ring** in Configure, on by default), so vibrate, find and sync act without reconnecting. The **Connected** sensor shows whether the link is up. A dropped link is retried after 30 seconds, failed syncs after 1, 2, then every 5 minutes, and an adapter or proxy that connects but cannot pair is tried last. The link uses one connection slot, and its effect on ring battery life has not been measured; turn the option off to connect only when needed.
+
 ## Sync interval
 
-Home Assistant polls the ring every **15 minutes** by default. Each poll bonds, reads live telemetry, and drains history. It does not start a live heart-rate or SpO2 measurement; use **Measure and sync** for that.
+Home Assistant polls the ring every **15 minutes** by default. Each poll reads live telemetry and drains history. It does not start a live heart-rate or SpO2 measurement; use **Measure and sync** for that.
 
 To change the interval:
 

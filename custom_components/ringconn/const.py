@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from datetime import datetime, time
 from typing import Any
 
@@ -26,6 +28,14 @@ CONF_SLEEP_SCAN_INTERVAL = "sleep_scan_interval"
 DEFAULT_SLEEP_SCAN_INTERVAL_MIN = 30
 CONF_STEP_SYNC = "step_sync"
 DEFAULT_STEP_SYNC = True
+CONF_KEEP_CONNECTED = "keep_connected"
+DEFAULT_KEEP_CONNECTED = True
+# Idle traffic on an open link; other ring apps use 3 minutes while awake.
+KEEPALIVE_INTERVAL = timedelta(minutes=3)
+# Wait before reconnecting after the link drops.
+RECONNECT_DELAY_S = 30
+# Delays before retrying after the 1st, 2nd and later failed syncs.
+RETRY_S = (60, 120, 300)
 
 
 def parse_time_of_day(value: Any) -> time | None:

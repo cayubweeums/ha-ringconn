@@ -28,6 +28,6 @@ async def pair_ble_client(client: Any) -> bool:
             await pair()
             return True
         except Exception as err:  # noqa: BLE001 - pairing support varies by backend
-            _LOGGER.debug("pair skipped or failed: %s", err)
+            _LOGGER.warning("pairing failed: %s", err)
             return False
     return False

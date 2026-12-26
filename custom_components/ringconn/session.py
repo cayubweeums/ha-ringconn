@@ -62,6 +62,8 @@ from .protocol import (
 _LOGGER = logging.getLogger(__name__)
 _NOTIFY_WAIT = 8.0
 _MAX_REFETCH = 3
+# Unanswered live polls before giving up on a mode.
+_MAX_SILENT_POLLS = 2
 # Button command -> probe kind used by _run_probe.
 _PROBE_COMMANDS = {
     "probe_ppg": "ppg",
@@ -100,7 +102,9 @@ class RingConnSession:
         self._address = address
         self._persist_page = persist_page
         self._flush_pages = flush_pages
-        self._capture = capture or FrameCapture(enabled=False)
+        self.capture = capture or FrameCapture(enabled=False)
+        self._write_lock = asyncio.Lock()
+        self._open = False
         self._live_settle_s = live_settle_s
         self._live_poll_s = live_poll_s
         self._live_polls = live_polls
@@ -113,16 +117,18 @@ class RingConnSession:
 
     def _on_notify(self, _handle: int, data: bytearray) -> None:
         frame = bytes(data)
-        self._capture.rx(frame)
-        if self._capture.enabled:
+        self.capture.rx(frame)
+        if self.capture.enabled:
             _LOGGER.info("RX %s", frame.hex())
         self._queue.put_nowait(frame)
 
     async def _write(self, frame: bytes) -> None:
-        self._capture.tx(frame)
-        if self._capture.enabled:
-            _LOGGER.info("TX %s", frame.hex())
-        await self._client.write_gatt_char(WRITE_UUID, frame, response=True)
+        # A button press may write while a sync is running on the same link.
+        async with self._write_lock:
+            self.capture.tx(frame)
+            if self.capture.enabled:
+                _LOGGER.info("TX %s", frame.hex())
+            await self._client.write_gatt_char(WRITE_UUID, frame, response=True)
 
     async def _read(self, timeout: float = _NOTIFY_WAIT) -> bytes | None:
         try:
@@ -137,15 +143,18 @@ class RingConnSession:
             await self._persist_and_ack(frame)
         return frame
 
-    async def run(self, *, measure: bool = False, command: str | None = None) -> dict[str, Any]:
+    async def open(self) -> None:
+        """Bond, subscribe and authenticate. Once per connection."""
+        if self._open:
+            return
         paired = await pair_ble_client(self._client)
         if not paired:
             raise RuntimeError("RingConn LE bond failed")
-        if self._capture.enabled:
+        if self.capture.enabled:
             _LOGGER.info("pair attempted ok=%s", paired)
         await self._client.start_notify(NOTIFY_UUID, self._on_notify)
 
-        info = await self._read_device_info()
+        self._info = await self._read_device_info()
         await self._write(command_frame(CMD_AUTH_CHALLENGE))
         challenge_frame = await self._expect(0x81)
         if challenge_frame is None or len(challenge_frame) < 4:
@@ -155,29 +164,47 @@ class RingConnSession:
         auth_table = await self._expect(0x81)
         if auth_table is None:
             raise RuntimeError("RingConn auth response missing")
+        self._open = True
 
-        if command == "vibrate":
-            # The 0x8b ack is best-effort: a missing reply must not fail sync.
-            with contextlib.suppress(Exception):
-                await self._write(VIBRATE)
-        elif command == "vibrate_long":
-            with contextlib.suppress(Exception):
-                await self._write(VIBRATE_LONG)
-        elif command == "find":
+    async def send(self, command: str) -> None:
+        """Vibrate or find. Needs an open session; safe during a sync."""
+        if command == "find":
             try:
                 await self._write(LED_ON)
                 await asyncio.sleep(self._find_hold_s)
             finally:
                 await self._write(LED_OFF)
-        elif command in _PROBE_COMMANDS:
+        else:
+            await self._write({"vibrate": VIBRATE, "vibrate_long": VIBRATE_LONG}[command])
+
+    async def keepalive(self) -> None:
+        """Keep an idle link warm without moving the ring's history pointer."""
+        await self._write(command_frame(CMD_STATUS_QUERY))
+        while await self._read(timeout=1.0) is not None:
+            pass
+
+    async def run(self, *, measure: bool = False, command: str | None = None) -> dict[str, Any]:
+        await self.open()
+        # Frames that arrived while idle; history among them still gets saved.
+        while not self._queue.empty():
+            await self._read(timeout=0.1)
+        if command in _PROBE_COMMANDS:
             await self._run_probe(_PROBE_COMMANDS[command])
+        elif command:
+            await self.send(command)
 
         live = {"heart_rate": None, "spo2": None}
         if measure:
-            live = await self._live_suite()
+            await self._write(command_frame(CMD_FETCH))
+            before = await self._collect_telemetry()
+            # Nothing to measure from inside the case.
+            if before is None or not before.get("in_case"):
+                live = await self._live_suite()
 
         await self._write(command_frame(CMD_FETCH))
         telemetry = await self._collect_telemetry()
+        if telemetry is None:
+            raise RuntimeError("RingConn sent no telemetry")
         ntc1: float | None = None
         ntc2: float | None = None
         await self._write(command_frame(CMD_SENSOR_TEMP))
@@ -190,26 +217,23 @@ class RingConnSession:
             except ValueError:
                 pass
         await self._drain_history()
-        epochs = self._epochs
+        # Start a fresh list for the next sync on this connection.
+        epochs, self._epochs = self._epochs, []
         last = _last_valid(epochs)
         result = {
-            **info,
-            "battery": None if telemetry is None else telemetry.get("battery"),
-            "steps": None if telemetry is None else telemetry.get("steps"),
-            "skin_temperature": None
-            if telemetry is None
-            else telemetry.get("skin_temperature"),
-            "charging": None if telemetry is None else telemetry.get("charging"),
-            "in_case": None if telemetry is None else telemetry.get("in_case"),
-            "battery_mv": None if telemetry is None else telemetry.get("battery_mv"),
-            "case_battery": None if telemetry is None else telemetry.get("case_battery"),
+            **self._info,
+            "battery": telemetry.get("battery"),
+            "steps": telemetry.get("steps"),
+            "skin_temperature": telemetry.get("skin_temperature"),
+            "charging": telemetry.get("charging"),
+            "in_case": telemetry.get("in_case"),
+            "battery_mv": telemetry.get("battery_mv"),
+            "case_battery": telemetry.get("case_battery"),
             # Unknown, not "off", while the ring is out of the case.
             "case_charging": telemetry.get("case_charging")
-            if telemetry is not None and telemetry.get("in_case")
+            if telemetry.get("in_case")
             else None,
-            "skin_temperature_2": None
-            if telemetry is None
-            else telemetry.get("skin_temperature_2"),
+            "skin_temperature_2": telemetry.get("skin_temperature_2"),
             "ntc1_temperature": ntc1,
             "ntc2_temperature": ntc2,
             "heart_rate": live.get("heart_rate")
@@ -223,11 +247,11 @@ class RingConnSession:
             "history_confidence": None if last is None else last.get("confidence"),
             "history_counter": None if last is None else last.get("counter"),
             "history_epochs": len(epochs),
-            "paired": paired,
+            "paired": True,
             # Drained epochs ride out on the result so the coordinator can keep
             # a bounded vitals buffer for sleep-session state; it pops this key.
         }
-        result.update(self._capture.summary())
+        result.update(self.capture.summary())
         return result
 
     async def _read_device_info(self) -> dict[str, str | None]:
@@ -241,7 +265,7 @@ class RingConnSession:
             except Exception:  # noqa: BLE001 - optional characteristic
                 text = None
             info[key] = text
-            if text and self._capture.enabled and key != "serial_number":
+            if text and self.capture.enabled and key != "serial_number":
                 _LOGGER.info("%s %s", key, text)
         return info
 
@@ -308,13 +332,18 @@ class RingConnSession:
             await self._expect(RECORD_86)
             if self._live_settle_s:
                 await asyncio.sleep(self._live_settle_s)
+            silent = 0
             for _ in range(self._live_polls):
                 if self._live_poll_s:
                     await asyncio.sleep(self._live_poll_s)
                 await self._write(command_frame(CMD_LIVE_POLL))
                 frame = await self._expect(RECORD_15)
                 if frame is None:
+                    silent += 1
+                    if silent >= _MAX_SILENT_POLLS:
+                        break
                     continue
+                silent = 0
                 try:
                     sample = decode_live_sample(frame)
                 except ValueError:
