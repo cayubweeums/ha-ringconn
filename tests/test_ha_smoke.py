@@ -6,6 +6,7 @@ Skipped unless pytest-homeassistant-custom-component is installed:
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -97,6 +98,46 @@ def _state(hass: HomeAssistant, key: str) -> str:
     raise AssertionError(f"no entity for {key}")
 
 
+async def test_debug_on_logs_syncs_and_probes(
+    hass: HomeAssistant, enable_custom_integrations, mock_bluetooth, fake_ring
+) -> None:
+    entry = MockConfigEntry(
+        domain="ringconn",
+        data={"address": ADDRESS, "name": "RingConn"},
+        options={"debug": True},
+        unique_id=ADDRESS,
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    await coordinator.async_refresh()
+    with patch(
+        "custom_components.ringconn.session.RingConnSession._run_probe"
+    ) as probe:
+        await coordinator.async_send("probe_accel")
+    await hass.async_block_till_done()
+    probe.assert_called_once_with("accel")
+
+    entries = coordinator.debug_log.entries
+    assert [e["kind"] for e in entries][-1] == "probe_accel"
+    assert {e["error"] for e in entries} == {None}
+    assert entries[-1]["frames"]
+    assert int(_state(hass, "debug_log")) == len(entries)
+
+    from custom_components.ringconn.diagnostics import async_get_config_entry_diagnostics
+
+    diagnostics = await async_get_config_entry_diagnostics(hass, entry)
+    size = len(json.dumps(diagnostics["debug_log"]))
+    print("entries", len(entries), "bytes", size, "keys", sorted(entries[-1]["metrics"]))
+
+    # The log has its own store and comes back after a reload.
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert len(entry.runtime_data.debug_log.entries) >= len(entries)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
 async def test_sync_publishes_sleep_and_survives_reload(
     hass: HomeAssistant, enable_custom_integrations, mock_bluetooth, fake_ring
 ) -> None:
@@ -124,6 +165,7 @@ async def test_sync_publishes_sleep_and_survives_reload(
         ("sensor", "history_confidence"),
         ("sensor", "history_counter"),
         ("button", "vibrate"),
+        ("button", "vibrate_long"),
         ("button", "find_ring"),
     ):
         assert registry.async_get_entity_id(platform, "ringconn", f"{ADDRESS}_{key}"), key

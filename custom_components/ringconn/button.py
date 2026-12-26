@@ -21,10 +21,19 @@ VIBRATE = ButtonEntityDescription(
     translation_key="vibrate",
 )
 
+VIBRATE_LONG = ButtonEntityDescription(
+    key="vibrate_long",
+    translation_key="vibrate_long",
+)
+
 FIND_RING = ButtonEntityDescription(
     key="find_ring",
     translation_key="find_ring",
 )
+
+PROBE_PPG = ButtonEntityDescription(key="probe_ppg", translation_key="probe_ppg")
+PROBE_ACCEL = ButtonEntityDescription(key="probe_accel", translation_key="probe_accel")
+PROBE_WORKOUT = ButtonEntityDescription(key="probe_workout", translation_key="probe_workout")
 
 
 async def async_setup_entry(
@@ -33,13 +42,21 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(
-        [
-            RingConnMeasureButton(coordinator, MEASURE_AND_SYNC),
-            RingConnCommandButton(coordinator, VIBRATE, "vibrate"),
-            RingConnCommandButton(coordinator, FIND_RING, "find"),
-        ]
-    )
+    entities = [
+        RingConnMeasureButton(coordinator, MEASURE_AND_SYNC),
+        RingConnCommandButton(coordinator, VIBRATE, "vibrate", enabled_by_default=False),
+        RingConnCommandButton(coordinator, VIBRATE_LONG, "vibrate_long", enabled_by_default=False),
+        RingConnCommandButton(coordinator, FIND_RING, "find"),
+    ]
+    if coordinator.debug:
+        entities.extend(
+            [
+                RingConnCommandButton(coordinator, PROBE_PPG, "probe_ppg"),
+                RingConnCommandButton(coordinator, PROBE_ACCEL, "probe_accel"),
+                RingConnCommandButton(coordinator, PROBE_WORKOUT, "probe_workout"),
+            ]
+        )
+    async_add_entities(entities)
 
 
 class _RingConnButton(CoordinatorEntity[RingConnCoordinator]):
@@ -76,9 +93,12 @@ class RingConnCommandButton(_RingConnButton, ButtonEntity):
         coordinator: RingConnCoordinator,
         description: ButtonEntityDescription,
         command: str,
+        *,
+        enabled_by_default: bool = True,
     ) -> None:
         super().__init__(coordinator, description)
         self._command = command
+        self._attr_entity_registry_enabled_default = enabled_by_default
 
     async def async_press(self) -> None:
         await self.coordinator.async_send(self._command)

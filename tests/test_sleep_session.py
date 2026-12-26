@@ -8,7 +8,7 @@ sleep_session = load_module("sleep_session")
 protocol = load_module("protocol")
 
 
-def _epoch_at(unix: int, *, hr=None, hrv=None, spo2=None, rr=None) -> dict:
+def _epoch_at(unix: int, *, hr=None, hrv=None, spo2=None, rr=None, motion_slots=None) -> dict:
     return {
         "counter": unix - protocol.COUNTER_EPOCH,
         "heart_rate": hr,
@@ -16,6 +16,7 @@ def _epoch_at(unix: int, *, hr=None, hrv=None, spo2=None, rr=None) -> dict:
         "confidence": None,
         "respiratory_rate": rr,
         "spo2": spo2,
+        "motion_slots": motion_slots,
     }
 
 
@@ -77,3 +78,23 @@ def test_daytime_heart_rate_does_not_stretch_the_night() -> None:
     assert session["epochs"] == 41
     total = session["asleep_min"] + session["awake_min"]
     assert round(total, 1) == session["duration_min"]
+
+
+def test_summary_respiratory_rate_is_median_over_asleep_epochs(monkeypatch) -> None:
+    epochs = [
+        _epoch_at(1000 + i * 300, hr=55, spo2=96, rr=rr)
+        for i, rr in enumerate([99.0, 12.0, 14.0, 16.0, 20.0])
+    ]
+    # The first epoch is staged awake: its rate must not pull the median.
+    monkeypatch.setattr(
+        sleep_session, "classify", lambda _eps: ["awake", "light", "deep", "rem", "light"]
+    )
+    summary = sleep_session.summarize(epochs)
+    assert summary["respiratory_rate"] == 15.0
+
+
+def test_summary_respiratory_rate_is_none_without_any_measurement(monkeypatch) -> None:
+    epochs = [_epoch_at(1000 + i * 300, hr=55, spo2=96) for i in range(5)]
+    monkeypatch.setattr(sleep_session, "classify", lambda _eps: ["light"] * 5)
+    summary = sleep_session.summarize(epochs)
+    assert summary["respiratory_rate"] is None

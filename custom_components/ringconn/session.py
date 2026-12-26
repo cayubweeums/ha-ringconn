@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -10,6 +11,8 @@ from typing import Any
 from .debug import FrameCapture
 from .pairing import pair_ble_client
 from .protocol import (
+    ACCEL_PROBE_START,
+    ACK_4E,
     CHANNEL_ALL_DAY,
     CHANNEL_SLEEP,
     CHANNEL_SPORT,
@@ -17,28 +20,37 @@ from .protocol import (
     CMD_FETCH,
     CMD_LIVE_MODE,
     CMD_LIVE_POLL,
+    CMD_SENSOR_TEMP,
     CMD_STATUS_QUERY,
     COUNTER_EPOCH,
     CURSOR_EPOCH,
     LIVE_MODE_HR,
     LIVE_MODE_SPO2,
     NOTIFY_UUID,
+    PPG_PROBE_START,
+    PPG_PROBE_STREAM,
+    PROBE_STOP,
     RECORD_10,
     RECORD_11,
     RECORD_15,
     RECORD_47,
     RECORD_4C,
     RECORD_4D,
+    RECORD_4E,
     RECORD_50,
     RECORD_86,
     RECORD_87,
+    REPLY_SENSOR_TEMP,
     LED_OFF,
     LED_ON,
     VIBRATE,
+    VIBRATE_LONG,
+    WORKOUT_PROBE_START,
     WRITE_UUID,
     auth_response,
     command_frame,
     decode_4c_page,
+    decode_a9,
     decode_live_sample,
     decode_telemetry,
     parse_mac,
@@ -50,6 +62,12 @@ from .protocol import (
 _LOGGER = logging.getLogger(__name__)
 _NOTIFY_WAIT = 8.0
 _MAX_REFETCH = 3
+# Button command -> probe kind used by _run_probe.
+_PROBE_COMMANDS = {
+    "probe_ppg": "ppg",
+    "probe_accel": "accel",
+    "probe_workout": "workout",
+}
 _HISTORY_PAGES = (RECORD_4C, RECORD_47, RECORD_4D, RECORD_50, RECORD_11)
 # Standard Device Information Service characteristics (assigned numbers).
 _DEVICE_INFO = {
@@ -74,6 +92,9 @@ class RingConnSession:
         live_poll_s: float = 2.0,
         live_polls: int = 6,
         find_hold_s: float = 10.0,
+        probe_settle_s: float = 2.5,
+        probe_collect_s: float = 30.0,
+        probe_workout_collect_s: float = 60.0,
     ) -> None:
         self._client = client
         self._address = address
@@ -84,6 +105,9 @@ class RingConnSession:
         self._live_poll_s = live_poll_s
         self._live_polls = live_polls
         self._find_hold_s = find_hold_s
+        self._probe_settle_s = probe_settle_s
+        self._probe_collect_s = probe_collect_s
+        self._probe_workout_collect_s = probe_workout_collect_s
         self._queue: asyncio.Queue[bytes] = asyncio.Queue()
         self._epochs: list[dict[str, Any]] = []
 
@@ -133,13 +157,20 @@ class RingConnSession:
             raise RuntimeError("RingConn auth response missing")
 
         if command == "vibrate":
-            await self._write(VIBRATE)
+            # The 0x8b ack is best-effort: a missing reply must not fail sync.
+            with contextlib.suppress(Exception):
+                await self._write(VIBRATE)
+        elif command == "vibrate_long":
+            with contextlib.suppress(Exception):
+                await self._write(VIBRATE_LONG)
         elif command == "find":
             try:
                 await self._write(LED_ON)
                 await asyncio.sleep(self._find_hold_s)
             finally:
                 await self._write(LED_OFF)
+        elif command in _PROBE_COMMANDS:
+            await self._run_probe(_PROBE_COMMANDS[command])
 
         live = {"heart_rate": None, "spo2": None}
         if measure:
@@ -147,6 +178,17 @@ class RingConnSession:
 
         await self._write(command_frame(CMD_FETCH))
         telemetry = await self._collect_telemetry()
+        ntc1: float | None = None
+        ntc2: float | None = None
+        await self._write(command_frame(CMD_SENSOR_TEMP))
+        temp_frame = await self._expect(REPLY_SENSOR_TEMP)
+        if temp_frame is not None:
+            try:
+                temps = decode_a9(temp_frame)
+                ntc1 = temps["ntc1"]
+                ntc2 = temps["ntc2"]
+            except ValueError:
+                pass
         await self._drain_history()
         epochs = self._epochs
         last = _last_valid(epochs)
@@ -168,6 +210,8 @@ class RingConnSession:
             "skin_temperature_2": None
             if telemetry is None
             else telemetry.get("skin_temperature_2"),
+            "ntc1_temperature": ntc1,
+            "ntc2_temperature": ntc2,
             "heart_rate": live.get("heart_rate")
             if live.get("heart_rate") is not None
             else (None if last is None else last.get("heart_rate")),
@@ -220,6 +264,40 @@ class RingConnSession:
             if frame[0] in (RECORD_10, RECORD_87) and response_ok(frame):
                 return decode_telemetry(frame)
         return None
+
+    async def _run_probe(self, kind: str) -> None:
+        """Collect every notification for the probe duration.
+
+        The stop frame always goes out, even when collection raises, so the
+        ring never streams until it times out on its own.
+        """
+        start = {
+            "ppg": [PPG_PROBE_START],
+            "accel": [ACCEL_PROBE_START],
+            "workout": [WORKOUT_PROBE_START],
+        }[kind]
+        collect_s = (
+            self._probe_workout_collect_s if kind == "workout" else self._probe_collect_s
+        )
+        try:
+            for frame in start:
+                await self._write(frame)
+            if kind == "ppg":
+                if self._probe_settle_s > 0:
+                    await asyncio.sleep(self._probe_settle_s)
+                await self._write(PPG_PROBE_STREAM)
+            deadline = asyncio.get_event_loop().time() + collect_s
+            while True:
+                remaining = deadline - asyncio.get_event_loop().time()
+                if remaining <= 0:
+                    break
+                frame = await self._read(timeout=min(remaining, _NOTIFY_WAIT))
+                if frame is None:
+                    continue
+                if kind == "workout" and frame[0] == RECORD_4E:
+                    await self._write(ACK_4E)
+        finally:
+            await self._write(PROBE_STOP)
 
     async def _live_suite(self) -> dict[str, int | None]:
         live: dict[str, int | None] = {"heart_rate": None, "spo2": None}

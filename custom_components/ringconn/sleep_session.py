@@ -16,8 +16,10 @@ Facts this relies on (see docs/SOURCES.md):
 
 from __future__ import annotations
 
+import statistics
+
 from .protocol import COUNTER_EPOCH
-from .sleep_stages import hypnogram
+from .sleep_stages import classify, hypnogram
 
 EPOCH_SECONDS = 150
 # "In progress" while the newest SpO2-measured epoch is recent. 300 s vitals
@@ -66,6 +68,12 @@ def summarize(session_epochs: list[dict]) -> dict:
     """Return one session: window, estimated stages and measured aggregates."""
     first = _unix(session_epochs[0])
     last = _unix(session_epochs[-1])
+    # Dedupe/sort so stage assignment is safe for direct callers too.
+    uniq: dict[int, dict] = {}
+    for epoch in session_epochs:
+        uniq.setdefault(epoch["counter"], epoch)
+    ordered = [uniq[counter] for counter in sorted(uniq)]
+    stages = classify(ordered)
     summary: dict = {
         "start_unix": first,
         "end_unix": last + EPOCH_SECONDS,
@@ -82,6 +90,16 @@ def summarize(session_epochs: list[dict]) -> dict:
             summary[f"avg_{key}"] = round(sum(values) / len(values), 1)
             summary[f"min_{key}"] = min(values)
             summary[f"max_{key}"] = max(values)
+    # Median breathing rate over the asleep (non-awake) epochs; None when no
+    # epoch measured it.
+    asleep_rr = [
+        e["respiratory_rate"]
+        for e, stage in zip(ordered, stages)
+        if stage != "awake" and e.get("respiratory_rate") is not None
+    ]
+    summary["respiratory_rate"] = (
+        round(statistics.median(asleep_rr), 1) if asleep_rr else None
+    )
     return summary
 
 

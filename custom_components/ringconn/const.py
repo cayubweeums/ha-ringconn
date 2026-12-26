@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, time
 from typing import Any
 
 DOMAIN = "ringconn"
@@ -17,6 +18,42 @@ CONF_KEEP_HISTORY_FOREVER = "keep_history_forever"
 CONF_HISTORY_RETENTION_DAYS = "history_retention_days"
 DEFAULT_HISTORY_RETENTION_DAYS = 90
 MAX_HISTORY_RETENTION_DAYS = 3650
+CONF_SLEEP_START = "sleep_start"
+DEFAULT_SLEEP_START = "22:00"
+CONF_SLEEP_END = "sleep_end"
+DEFAULT_SLEEP_END = "07:00"
+CONF_SLEEP_SCAN_INTERVAL = "sleep_scan_interval"
+DEFAULT_SLEEP_SCAN_INTERVAL_MIN = 30
+CONF_STEP_SYNC = "step_sync"
+DEFAULT_STEP_SYNC = True
+
+
+def parse_time_of_day(value: Any) -> time | None:
+    """Return a local clock time from 'HH:MM'/'HH:MM:SS', time or dict input."""
+    if isinstance(value, datetime):
+        return value.time()
+    if isinstance(value, time):
+        return value
+    if isinstance(value, str):
+        parts = value.strip().split(":")
+        if len(parts) not in (2, 3) or not all(p.isdigit() for p in parts):
+            return None
+        hour, minute = int(parts[0]), int(parts[1])
+        second = int(parts[2]) if len(parts) == 3 else 0
+        try:
+            return time(hour=hour, minute=minute, second=second)
+        except ValueError:
+            return None
+    if isinstance(value, dict):
+        try:
+            return time(
+                hour=int(value.get("hour", 0)),
+                minute=int(value.get("minute", 0)),
+                second=int(value.get("second", 0)),
+            )
+        except (TypeError, ValueError):
+            return None
+    return None
 
 
 def scan_interval_minutes(options: dict[str, Any] | None) -> int:
@@ -28,6 +65,18 @@ def scan_interval_minutes(options: dict[str, Any] | None) -> int:
         minutes = int(raw)
     except (TypeError, ValueError):
         return DEFAULT_SCAN_INTERVAL_MIN
+    return max(MIN_SCAN_INTERVAL_MIN, min(MAX_SCAN_INTERVAL_MIN, minutes))
+
+
+def sleep_scan_interval_minutes(options: dict[str, Any] | None) -> int:
+    """Return the in-sleep poll interval in minutes from integration options."""
+    if not options:
+        return DEFAULT_SLEEP_SCAN_INTERVAL_MIN
+    raw = options.get(CONF_SLEEP_SCAN_INTERVAL, DEFAULT_SLEEP_SCAN_INTERVAL_MIN)
+    try:
+        minutes = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_SLEEP_SCAN_INTERVAL_MIN
     return max(MIN_SCAN_INTERVAL_MIN, min(MAX_SCAN_INTERVAL_MIN, minutes))
 
 

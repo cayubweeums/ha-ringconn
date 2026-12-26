@@ -69,6 +69,12 @@ class FakeRing:
             self._cb(0, bytearray(_xor_frame(bytes(body))))
             if self.inject_unknown:
                 self._cb(0, bytearray([0x99, 0x01, 0x02]))
+        elif frame[0] == protocol.CMD_SENSOR_TEMP:
+            body = bytearray(9)
+            body[0] = protocol.REPLY_SENSOR_TEMP
+            body[1:3] = (345).to_bytes(2, "big", signed=True)
+            body[3:5] = (330).to_bytes(2, "big", signed=True)
+            self._cb(0, bytearray(_xor_frame(bytes(body))))
         elif opcode == protocol.CMD_SYNC_OPEN:
             self._cb(0, bytearray(bytes.fromhex("82ff007d")))
         elif opcode == 0xD0:
@@ -164,6 +170,15 @@ def test_vibrate_command_writes_the_frame_after_auth() -> None:
     )
     asyncio.run(asyncio.wait_for(sess.run(command="vibrate"), timeout=30))
     assert protocol.VIBRATE in ring.writes
+
+
+def test_vibrate_long_command_writes_the_frame_after_auth() -> None:
+    ring = FakeRing()
+    sess = session_mod.RingConnSession(
+        ring, address="F8:79:99:25:12:3C", persist_page=lambda _page: None
+    )
+    asyncio.run(asyncio.wait_for(sess.run(command="vibrate_long"), timeout=30))
+    assert protocol.VIBRATE_LONG in ring.writes
 
 
 def test_find_command_writes_led_on_then_off() -> None:
@@ -326,3 +341,39 @@ def test_measure_turns_the_optical_sensor_back_off() -> None:
     sess._live_settle_s = sess._live_poll_s = 0
     asyncio.run(asyncio.wait_for(sess.run(measure=True), timeout=60))
     assert bytes([protocol.CMD_LIVE_MODE, 0x00, 0x00]) in ring.writes
+
+
+def test_sensor_temp_without_reply_does_not_fail_sync() -> None:
+    class SilentRing(FakeRing):
+        async def write_gatt_char(self, uuid, frame: bytes, response: bool = True) -> None:
+            if frame[0] == protocol.CMD_SENSOR_TEMP:
+                self.writes.append(bytes(frame))
+                self.order.append(f"write:{frame[0]:02x}")
+                return  # no reply ever comes
+            await super().write_gatt_char(uuid, frame, response)
+
+    ring = SilentRing()
+    sess = session_mod.RingConnSession(
+        ring, address="F8:79:99:25:12:3C", persist_page=lambda _page: None
+    )
+    read = sess._read
+    sess._read = lambda timeout=0: read(0.01)  # keep the test off the 8 s wait
+
+    async def run() -> dict:
+        return await asyncio.wait_for(sess.run(), timeout=5)
+
+    result = asyncio.run(run())
+    assert protocol.command_frame(protocol.CMD_SENSOR_TEMP) in ring.writes
+    assert result["ntc1_temperature"] is None
+    assert result["ntc2_temperature"] is None
+
+
+def test_sensor_temp_reply_reaches_the_result() -> None:
+    ring = FakeRing()
+    sess = session_mod.RingConnSession(
+        ring, address="F8:79:99:25:12:3C", persist_page=lambda _page: None
+    )
+    result = asyncio.run(asyncio.wait_for(sess.run(), timeout=5))
+    assert protocol.command_frame(protocol.CMD_SENSOR_TEMP) in ring.writes
+    assert result["ntc1_temperature"] == 34.5
+    assert result["ntc2_temperature"] == 33.0
