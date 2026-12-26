@@ -20,7 +20,7 @@ from .const import DEFAULT_SCAN_INTERVAL_MIN, DOMAIN, MIN_CONNECT_RSSI, VALIDATE
 from .debug import FrameCapture, debug_enabled
 from .protocol import RECORD_4C, decode_4c_page, generation_from_firmware
 from .session import RingConnSession
-from .snapshot import failure_snapshot, last_sync_now
+from .snapshot import failure_snapshot, last_sync_now, restorable
 
 _LOGGER = logging.getLogger(__name__)
 _STORE_VERSION = 1
@@ -76,7 +76,8 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._posted_session_end: int | None = None
         self.last_capture = FrameCapture(enabled=False)
 
-    async def _async_setup(self) -> None:
+    async def async_restore(self) -> None:
+        """Load persisted state before entities exist so they never start unknown."""
         await self._load_store()
 
     async def _load_store(self) -> None:
@@ -86,6 +87,8 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if isinstance(stored, dict):
             self._pages = list(stored.get("pages") or [])
             self._replay_persisted_pages()
+            self._posted_session_end = stored.get("posted_session_end")
+            self.data = restorable(stored.get("last_data"))
         self._store_loaded = True
 
     def _replay_persisted_pages(self) -> None:
@@ -102,6 +105,18 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except ValueError:
                 continue
             self._sleep_vitals.extend(sleep_session.sleep_vitals(epochs))
+
+    async def _save_store(
+        self, data: dict[str, Any] | None, capture: FrameCapture
+    ) -> None:
+        payload: dict[str, Any] = {
+            "pages": self._pages[-500:],
+            "posted_session_end": self._posted_session_end,
+            "last_data": restorable(data),
+        }
+        if self.debug:
+            payload["debug_frames"] = capture.frames[-500:]
+        await self._store.async_save(payload)
 
     def _persist_page(self, page: bytes) -> None:
         self._pages.append(page.hex())
@@ -159,10 +174,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         finally:
             if client is not None:
                 await client.disconnect()
-            payload: dict[str, Any] = {"pages": self._pages[-500:]}
-            if self.debug:
-                payload["debug_frames"] = capture.frames[-500:]
-            await self._store.async_save(payload)
+            await self._save_store(self.data, capture)
         self.last_capture = capture
         generation = generation_from_firmware(metrics.get("firmware"))
         prior = self.data or {}
@@ -210,6 +222,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._posted_session_end = completed["end_unix"]
             merged["last_sleep_duration"] = completed["duration_min"]
             merged["last_sleep_session"] = completed
+        await self._save_store(merged, capture)
         return merged
 
     async def async_measure_and_sync(self) -> None:
