@@ -183,6 +183,9 @@ def decode_epoch(record: bytes) -> dict[str, int | float | None]:
         "confidence": record[6],
         "respiratory_rate": None if rr_raw == 0 else rr_raw / 8.0,
         "spo2": None if spo2 < 50 or spo2 > 100 else spo2,
+        # Five 30 s motion counts resting at 1 each, so 5 means perfectly still
+        # (ringlink Records.kt).
+        "motion": sum(record[10:15]),
     }
 
 

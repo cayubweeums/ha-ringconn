@@ -252,11 +252,9 @@ def test_history_page_is_on_disk_before_it_is_acked() -> None:
             persist_page=lambda _page: None,
             flush_pages=flush,
         )
-        sess._read = lambda timeout=0: _instant(sess)
+        read = sess._read
+        sess._read = lambda timeout=0: read(0.01)
         await sess.run()
-
-    async def _instant(sess):
-        return None if sess._queue.empty() else sess._queue.get_nowait()
 
     asyncio.run(run())
     assert ring.order.index("flushed") < ring.order.index("acked")
@@ -276,3 +274,35 @@ def test_drain_ends_when_ring_keeps_answering_with_telemetry() -> None:
     )
     asyncio.run(asyncio.wait_for(sess.run(), timeout=5))
     assert sum(frame[0] == protocol.CMD_FETCH for frame in ring.writes) < 20
+
+
+def test_history_page_sent_before_the_drain_is_not_dropped() -> None:
+    page = _xor_frame(bytes([0x4C, 0x00, 0x00]) + bytes(protocol.EPOCH_LEN))
+
+    class EagerRing(FakeRing):
+        async def write_gatt_char(self, uuid, frame: bytes, response: bool = True) -> None:
+            if frame[0] == protocol.CMD_AUTH_CHALLENGE and len(frame) > 3:
+                # Arrives while the session is still waiting for the auth table.
+                self._cb(0, bytearray(page))
+            await super().write_gatt_char(uuid, frame, response)
+
+    ring = EagerRing()
+    saved: list[bytes] = []
+    result = asyncio.run(
+        session_mod.RingConnSession(
+            ring, address="F8:79:99:25:12:3C", persist_page=saved.append
+        ).run()
+    )
+    assert saved == [page]
+    assert protocol.ACK_4C in ring.writes
+    assert result["history_epochs"] == 1
+
+
+def test_measure_turns_the_optical_sensor_back_off() -> None:
+    ring = FakeRing()
+    sess = session_mod.RingConnSession(
+        ring, address="F8:79:99:25:12:3C", persist_page=lambda _page: None
+    )
+    sess._live_settle_s = sess._live_poll_s = 0
+    asyncio.run(asyncio.wait_for(sess.run(measure=True), timeout=60))
+    assert bytes([protocol.CMD_LIVE_MODE, 0x00, 0x00]) in ring.writes

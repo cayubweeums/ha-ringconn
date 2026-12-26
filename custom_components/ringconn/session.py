@@ -10,7 +10,6 @@ from typing import Any
 from .debug import FrameCapture
 from .pairing import pair_ble_client
 from .protocol import (
-    ACK_11,
     CHANNEL_ALL_DAY,
     CHANNEL_SLEEP,
     CHANNEL_SPORT,
@@ -48,6 +47,7 @@ from .protocol import (
 _LOGGER = logging.getLogger(__name__)
 _NOTIFY_WAIT = 8.0
 _MAX_REFETCH = 3
+_HISTORY_PAGES = (RECORD_4C, RECORD_47, RECORD_4D, RECORD_50, RECORD_11)
 # Standard Device Information Service characteristics (assigned numbers).
 _DEVICE_INFO = {
     "firmware": "00002a26",
@@ -80,6 +80,7 @@ class RingConnSession:
         self._live_poll_s = live_poll_s
         self._live_polls = live_polls
         self._queue: asyncio.Queue[bytes] = asyncio.Queue()
+        self._epochs: list[dict[str, Any]] = []
 
     def _on_notify(self, _handle: int, data: bytearray) -> None:
         frame = bytes(data)
@@ -96,9 +97,16 @@ class RingConnSession:
 
     async def _read(self, timeout: float = _NOTIFY_WAIT) -> bytes | None:
         try:
-            return await asyncio.wait_for(self._queue.get(), timeout=timeout)
+            frame = await asyncio.wait_for(self._queue.get(), timeout=timeout)
         except TimeoutError:
             return None
+        # The ring streams history whenever it likes (a plain fetch also walks
+        # its resume pointer), so keep pages here no matter who is reading.
+        if frame and frame[0] in _HISTORY_PAGES:
+            if frame[0] == RECORD_4C:
+                self._epochs.extend(decode_4c_page(frame))
+            await self._persist_and_ack(frame)
+        return frame
 
     async def run(self, *, measure: bool = False) -> dict[str, Any]:
         paired = await pair_ble_client(self._client)
@@ -125,7 +133,8 @@ class RingConnSession:
 
         await self._write(command_frame(CMD_FETCH))
         telemetry = await self._collect_telemetry()
-        epochs = await self._drain_history()
+        await self._drain_history()
+        epochs = self._epochs
         last = _last_valid(epochs)
         result = {
             **info,
@@ -195,10 +204,6 @@ class RingConnSession:
                 return None
             if frame[0] in (RECORD_10, RECORD_87) and response_ok(frame):
                 return decode_telemetry(frame)
-            if frame[0] == RECORD_11:
-                await self._write(ACK_11)
-            if frame[0] == RECORD_15:
-                continue
         return None
 
     async def _live_suite(self) -> dict[str, int | None]:
@@ -225,6 +230,8 @@ class RingConnSession:
                 if value is not None:
                     live[key] = value
                     break
+        # Leave the optical sensor off, not running until the ring times out.
+        await self._write(command_frame(CMD_LIVE_MODE, sub=0x00))
         return live
 
     async def _persist_and_ack(self, frame: bytes) -> None:
@@ -234,8 +241,7 @@ class RingConnSession:
             await self._flush_pages()
         await self._write(ack)
 
-    async def _drain_history(self) -> list[dict[str, Any]]:
-        epochs: list[dict[str, Any]] = []
+    async def _drain_history(self) -> None:
         now_cursor = int(__import__("time").time()) - CURSOR_EPOCH
         for channel in (CHANNEL_SLEEP, CHANNEL_ALL_DAY, CHANNEL_SPORT):
             await self._write(sync_open_frame(now_cursor, channel))
@@ -253,20 +259,14 @@ class RingConnSession:
                     quiet += 1
                     continue
                 quiet = 0
-                if frame[0] == RECORD_4C:
-                    epochs.extend(decode_4c_page(frame))
-                    await self._persist_and_ack(frame)
-                elif frame[0] in (RECORD_47, RECORD_4D, RECORD_50, RECORD_11):
-                    await self._persist_and_ack(frame)
-                    if frame[0] == RECORD_50:
-                        break
-                elif frame[0] in (RECORD_10, RECORD_87) and response_ok(frame):
+                if frame[0] == RECORD_50:
+                    break
+                if frame[0] in (RECORD_10, RECORD_87) and response_ok(frame):
                     # A ring with nothing left answers every fetch with telemetry.
                     refetches += 1
                     if refetches > _MAX_REFETCH:
                         break
                     await self._write(command_frame(CMD_FETCH))
-        return epochs
 
 
 def _last_valid(epochs: list[dict[str, Any]]) -> dict[str, Any] | None:
