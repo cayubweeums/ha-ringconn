@@ -78,8 +78,10 @@ class RingLink:
         on_change: Callable[[], None],
         on_drop: Callable[[], None],
         log: EventLog,
+        leave_history: bool = False,
     ) -> None:
         self._hass = hass
+        self._leave_history = leave_history
         self._address = address
         self._name = name
         self._persist_page = persist_page
@@ -170,6 +172,7 @@ class RingLink:
             persist_page=self._persist_page,
             flush_pages=self._flush_pages,
             capture=capture,
+            leave_history=self._leave_history,
         )
         try:
             await session.open()

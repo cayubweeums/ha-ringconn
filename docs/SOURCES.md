@@ -14,6 +14,7 @@ number shown here.
 
 ## How these facts are used in code
 
+- Ring clock zero (`1577808000`) and the XOR byte on host commands come from a capture of the vendor app talking to a Gen 3 ring (FR05.008).
 - `protocol.py` — SM3 challenge/auth, XOR framing, `0x4c` page decode, cursor
   epochs. Cites OpenCircuit §3/§5 where layouts are asserted.
 - `sleep_session.py` — structural vitals classification (#39), 150 s epoch

@@ -14,9 +14,13 @@ from protocol import (  # noqa: E402
     CHANNEL_SLEEP,
     CMD_AUTH_CHALLENGE,
     CMD_FETCH,
+    ACK_47,
+    ACK_4E,
+    ACK_50,
     COUNTER_EPOCH,
     CURSOR_EPOCH,
     EPOCH_LEN,
+    PROBE_STOP,
     RECORD_47,
     RECORD_4C,
     SM3_ABC,
@@ -44,22 +48,28 @@ def test_sm3_abc_matches_gbt_32905_vector() -> None:
     assert sm3(b"abc").hex() == SM3_ABC
 
 
-def test_command_frames_end_with_literal_zero_not_xor() -> None:
-    frame = command_frame(CMD_AUTH_CHALLENGE)
-    assert frame == bytes([0x01, 0x00, 0x00])
-    fetch = command_frame(CMD_FETCH)
-    assert fetch == bytes([0x07, 0x00, 0x00])
-    assert fetch[-1] == 0x00
+def test_commands_match_frames_captured_from_the_vendor_app() -> None:
+    assert command_frame(CMD_AUTH_CHALLENGE) == bytes.fromhex("010001")
+    assert command_frame(CMD_FETCH) == bytes.fromhex("070007")
+    assert command_frame(0x95) == bytes.fromhex("950095")
+    assert command_frame(0x06, 0x01) == bytes.fromhex("060107")
+    assert command_frame(0x06, 0x00) == PROBE_STOP == bytes.fromhex("060006")
+    assert (ACK_4C, ACK_47, ACK_50, ACK_4E) == tuple(
+        bytes.fromhex(h) for h in ("cc00cc", "c700c7", "d000d0", "ce00ce")
+    )
+    assert auth_response(bytes.fromhex("F8799925123C"), 0)[-1] == xor_trailer(
+        auth_response(bytes.fromhex("F8799925123C"), 0)[:-1]
+    )
 
 
-def test_vibrate_frames_use_gen3_haptic_pattern_bytes() -> None:
-    # Gen 3 haptics: command_frame(0x0B, pattern_sub, b"\x01\x64") on the wire.
-    short = command_frame(0x0B, 0x03, b"\x01\x64")
-    long = command_frame(0x0B, 0x03, b"\x02\x64")
-    assert short == bytes.fromhex("0b03016400")
-    assert long == bytes.fromhex("0b03026400")
-    assert short == VIBRATE
-    assert long == VIBRATE_LONG
+def test_vibrate_frames_match_the_vendor_app() -> None:
+    assert VIBRATE == command_frame(0x0B, 0x03, b"\x01\x64") == bytes.fromhex("0b0301646d")
+    assert VIBRATE_LONG == command_frame(0x0B, 0x03, b"\x02\x64") == bytes.fromhex("0b0302646e")
+
+
+def test_ring_clock_matches_the_time_the_vendor_app_uploaded() -> None:
+    # A 0x4c record stamped 0d27014f was uploaded by the app as utc 1798468047.
+    assert 0x0D27014F + COUNTER_EPOCH == 1798468047
 
 
 def test_response_xor_trailer_validates() -> None:
@@ -78,7 +88,7 @@ def test_auth_response_uses_mac_xor_and_sm3_tail() -> None:
     challenge = 0x2A
     resp = auth_response(mac, challenge)
     assert resp[0:2] == bytes([0x01, 0x01])
-    assert resp[-1] == 0x00
+    assert resp[-1] == xor_trailer(resp[:-1])
     v = mac[3] ^ mac[4] ^ mac[5]
     digest = sm3(bytes([v, challenge]))
     assert resp[2:5] == digest[29:32]
@@ -86,10 +96,10 @@ def test_auth_response_uses_mac_xor_and_sm3_tail() -> None:
 
 def test_sync_open_encodes_channel_and_big_endian_cursor() -> None:
     frame = sync_open_frame(0x0C2298C3, CHANNEL_SLEEP)
-    assert frame == bytes([0x02, 0x00, 0x0C, 0x22, 0x98, 0xC3, 0x00, 0x01, 0x00])
+    assert frame == bytes.fromhex("02000c2298c30001") + bytes([xor_trailer(bytes.fromhex("02000c2298c30001"))])
     all_day = sync_open_frame(1, CHANNEL_ALL_DAY)
-    assert all_day == bytes([0x02, 0x00, 0x00, 0x00, 0x00, 0x01, CHANNEL_ALL_DAY, 0x01, 0x00])
-    assert CURSOR_EPOCH == 1577793600
+    assert all_day == bytes([0x02, 0x00, 0x00, 0x00, 0x00, 0x01, CHANNEL_ALL_DAY, 0x01, 0x01])
+    assert CURSOR_EPOCH == 1577808000
 
 
 def test_decode_epoch_reads_hr_hrv_rr_spo2() -> None:

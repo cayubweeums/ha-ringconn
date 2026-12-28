@@ -140,7 +140,7 @@ def test_probe_sends_stop_frame_even_when_collection_raises() -> None:
 def test_workout_probe_starts_and_stops_with_known_opcodes() -> None:
     assert 0x4E in debug.KNOWN_OPCODES
     assert 0x12 in debug.KNOWN_OPCODES
-    assert protocol.WORKOUT_PROBE_START == bytes([0x06, 0x03, 0x07, 0x04, 0x00])
+    assert protocol.WORKOUT_PROBE_START == bytes([0x06, 0x03, 0x07, 0x04, 0x06])
 
 
 def test_frame_capture_stamps_relative_time_and_no_0x05_commands() -> None:

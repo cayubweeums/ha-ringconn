@@ -28,6 +28,8 @@ CONF_SLEEP_SCAN_INTERVAL = "sleep_scan_interval"
 DEFAULT_SLEEP_SCAN_INTERVAL_MIN = 30
 CONF_STEP_SYNC = "step_sync"
 DEFAULT_STEP_SYNC = True
+CONF_LEAVE_HISTORY = "leave_history"
+DEFAULT_LEAVE_HISTORY = False
 CONF_KEEP_CONNECTED = "keep_connected"
 DEFAULT_KEEP_CONNECTED = True
 # Idle traffic on an open link; other ring apps use 3 minutes while awake.

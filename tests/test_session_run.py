@@ -204,7 +204,7 @@ def test_measure_session_takes_live_hr_and_spo2_then_syncs() -> None:
     )
     result = asyncio.run(sess.run(measure=True))
     writes = [frame[0] for frame in ring.writes]
-    assert 0xD0 in writes
+    assert 0xD0 not in writes  # an event-log ACK, not a status check
     assert any(frame[:2] == bytes([0x06, 0x01]) for frame in ring.writes)
     assert any(frame[:2] == bytes([0x06, 0x02]) for frame in ring.writes)
     assert 0x95 in writes
@@ -340,7 +340,7 @@ def test_measure_turns_the_optical_sensor_back_off() -> None:
     )
     sess._live_settle_s = sess._live_poll_s = 0
     asyncio.run(asyncio.wait_for(sess.run(measure=True), timeout=60))
-    assert bytes([protocol.CMD_LIVE_MODE, 0x00, 0x00]) in ring.writes
+    assert protocol.PROBE_STOP in ring.writes
 
 
 def test_sensor_temp_without_reply_does_not_fail_sync() -> None:
@@ -377,3 +377,33 @@ def test_sensor_temp_reply_reaches_the_result() -> None:
     assert protocol.command_frame(protocol.CMD_SENSOR_TEMP) in ring.writes
     assert result["ntc1_temperature"] == 34.5
     assert result["ntc2_temperature"] == 33.0
+
+
+def test_leave_history_never_opens_fetches_or_acks() -> None:
+    page = _xor_frame(bytes([0x4C, 0x00, 0x00]) + bytes(protocol.EPOCH_LEN))
+    ring = FakeRing()
+    stored: list[bytes] = []
+
+    async def run() -> dict:
+        sess = session_mod.RingConnSession(
+            ring,
+            address="F8:79:99:25:12:3C",
+            persist_page=stored.append,
+            leave_history=True,
+        )
+        await sess.open()
+        ring._cb(0, bytearray(page))  # pushed by the ring, unasked
+        read = sess._read
+        sess._read = lambda timeout=0: read(0.01)
+        return await sess.run(measure=True)
+
+    result = asyncio.run(run())
+    assert stored == [page]
+    assert protocol.ACK_4C not in ring.writes
+    assert not any(
+        frame[0] in (protocol.CMD_SYNC_OPEN, protocol.CMD_FETCH, 0x06)
+        for frame in ring.writes
+    )
+    assert protocol.command_frame(protocol.CMD_SENSOR_TEMP) in ring.writes
+    assert protocol.ACK_50 not in ring.writes
+    assert result["steps"] is None

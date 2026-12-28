@@ -18,7 +18,6 @@ CMD_LIVE_MODE = 0x06
 CMD_FETCH = 0x07
 CMD_SENSOR_TEMP = 0x29
 CMD_LIVE_POLL = 0x95
-CMD_STATUS_QUERY = 0xD0
 CMD_HEARTBEAT_ACK = 0x91
 REPLY_SENSOR_TEMP = 0xA9
 
@@ -40,28 +39,42 @@ RECORD_87 = 0x87
 RECORD_11 = 0x11
 RECORD_4E = 0x4E
 
-ACK_4C = bytes([0xCC, 0x00, 0x00])
-ACK_47 = bytes([0xC7, 0x00, 0x00])
-ACK_4D = bytes([0xCD, 0x00, 0x00])
-ACK_50 = bytes([0xD0, 0x00, 0x00])
-ACK_11 = bytes([0x91, 0x00, 0x00])
 
-VIBRATE = bytes([0x0B, 0x03, 0x01, 0x64, 0x00])
-VIBRATE_LONG = bytes([0x0B, 0x03, 0x02, 0x64, 0x00])
-LED_ON = bytes([0x24, 0x01, 0x00])
-LED_OFF = bytes([0x24, 0x00, 0x00])
+def xor_trailer(body: bytes) -> int:
+    value = 0
+    for byte in body:
+        value ^= byte
+    return value
+
+
+def with_trailer(body: bytes) -> bytes:
+    """Every frame, in both directions, ends in the XOR of the bytes before it."""
+    return body + bytes([xor_trailer(body)])
+
+
+ACK_4C = with_trailer(bytes([0xCC, 0x00]))
+ACK_47 = with_trailer(bytes([0xC7, 0x00]))
+ACK_4D = with_trailer(bytes([0xCD, 0x00]))
+ACK_50 = with_trailer(bytes([0xD0, 0x00]))
+ACK_11 = with_trailer(bytes([0x91, 0x00]))
+
+VIBRATE = with_trailer(bytes([0x0B, 0x03, 0x01, 0x64]))
+VIBRATE_LONG = with_trailer(bytes([0x0B, 0x03, 0x02, 0x64]))
+LED_ON = with_trailer(bytes([0x24, 0x01]))
+LED_OFF = with_trailer(bytes([0x24, 0x00]))
 
 # Debug probe frames. Every probe always sends STOP in a finally block so the
 # ring never streams until it times out on its own.
-PROBE_STOP = bytes([0x06, 0x00, 0x00])  # command_frame(0x06, 0x00)
-PPG_PROBE_START = bytes([CMD_SENSOR_TEMP, 0x00, 0x00])  # 29 00 00
-PPG_PROBE_STREAM = bytes([0x06, 0x05, 0x00])  # command_frame(0x06, 0x05)
-ACCEL_PROBE_START = bytes([0x23, 0x03, 0x00])
-WORKOUT_PROBE_START = bytes([0x06, 0x03, 0x07, 0x04, 0x00])  # cmd(0x06,0x03,b"\x07\x04")
-ACK_4E = bytes([0xCE, 0x00, 0x00])
+PROBE_STOP = with_trailer(bytes([0x06, 0x00]))
+PPG_PROBE_START = with_trailer(bytes([CMD_SENSOR_TEMP, 0x00]))
+PPG_PROBE_STREAM = with_trailer(bytes([0x06, 0x05]))
+ACCEL_PROBE_START = with_trailer(bytes([0x23, 0x03]))
+WORKOUT_PROBE_START = with_trailer(bytes([0x06, 0x03, 0x07, 0x04]))
+ACK_4E = with_trailer(bytes([0xCE, 0x00]))
 
 EPOCH_LEN = 23
-COUNTER_EPOCH = 1577793600
+# Ring clock zero: 2020-01-01 00:00 at UTC+8, whatever the wearer's time zone.
+COUNTER_EPOCH = 1577808000
 CURSOR_EPOCH = COUNTER_EPOCH  # one ring clock for cursor and records
 SM3_ABC = "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0"
 
@@ -149,19 +162,10 @@ def sm3(data: bytes) -> bytes:
     return b"".join(word.to_bytes(4, "big") for word in state)
 
 
-def xor_trailer(body: bytes) -> int:
-    value = 0
-    for byte in body:
-        value ^= byte
-    return value
-
-
 def command_frame(cmd: int, sub: int = 0x00, payload: bytes = b"") -> bytes:
-    """Build a host command. Commands are not XOR-checksummed."""
-    if payload:
-        head = bytes([cmd]) if cmd == 0x01 else bytes([cmd, sub])
-        return head + payload + b"\x00"
-    return bytes([cmd, sub, 0x00])
+    """Build a host command. The auth command carries no sub byte with a payload."""
+    head = bytes([cmd]) if payload and cmd == CMD_AUTH_CHALLENGE else bytes([cmd, sub])
+    return with_trailer(head + payload)
 
 
 def response_ok(frame: bytes, *, allow_no_xor: bool = False) -> bool:
@@ -177,7 +181,7 @@ def auth_response(mac: bytes, challenge: int) -> bytes:
         raise ValueError("MAC must be 6 bytes")
     key = mac[3] ^ mac[4] ^ mac[5]
     digest = sm3(bytes([key, challenge & 0xFF]))
-    return bytes([0x01, 0x01, digest[29], digest[30], digest[31], 0x00])
+    return with_trailer(bytes([0x01, 0x01, digest[29], digest[30], digest[31]]))
 
 
 def sync_open_frame(cursor: int, channel: int) -> bytes:

@@ -8,11 +8,13 @@ from homeassistant.core import HomeAssistant
 
 from .const import (
     CONF_KEEP_CONNECTED,
+    CONF_LEAVE_HISTORY,
     CONF_SLEEP_END,
     CONF_SLEEP_SCAN_INTERVAL,
     CONF_SLEEP_START,
     CONF_STEP_SYNC,
     DEFAULT_KEEP_CONNECTED,
+    DEFAULT_LEAVE_HISTORY,
     DEFAULT_SLEEP_END,
     DEFAULT_SLEEP_START,
     DOMAIN,
@@ -42,6 +44,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: RingConnConfigEntry) -> 
             entry.options.get(CONF_KEEP_CONNECTED, DEFAULT_KEEP_CONNECTED)
         ),
         retention_days=history_retention_days(entry.options),
+        leave_history=bool(
+            entry.options.get(CONF_LEAVE_HISTORY, DEFAULT_LEAVE_HISTORY)
+        ),
     )
     # Finish setup before the GATT session so the config flow cannot spin on BLE.
     entry.runtime_data = coordinator
