@@ -18,12 +18,14 @@ from .const import (
     CONF_HISTORY_RETENTION_DAYS,
     CONF_KEEP_CONNECTED,
     CONF_KEEP_HISTORY_FOREVER,
+    CONF_LEAVE_HISTORY,
     CONF_SCAN_INTERVAL,
     CONF_SLEEP_END,
     CONF_SLEEP_SCAN_INTERVAL,
     CONF_SLEEP_START,
     CONF_STEP_SYNC,
     DEFAULT_KEEP_CONNECTED,
+    DEFAULT_LEAVE_HISTORY,
     DEFAULT_SLEEP_END,
     DEFAULT_SLEEP_START,
     MAX_HISTORY_RETENTION_DAYS,
@@ -156,6 +158,7 @@ class RingConnOptionsFlow(OptionsFlow):
                     ),
                     vol.Required(CONF_KEEP_CONNECTED, default=bool(self.config_entry.options.get(CONF_KEEP_CONNECTED, DEFAULT_KEEP_CONNECTED))): bool,
                     vol.Required(CONF_STEP_SYNC, default=bool(self.config_entry.options.get(CONF_STEP_SYNC, DEFAULT_STEP_SYNC))): bool,
+                    vol.Required(CONF_LEAVE_HISTORY, default=bool(self.config_entry.options.get(CONF_LEAVE_HISTORY, DEFAULT_LEAVE_HISTORY))): bool,
                     vol.Required(CONF_KEEP_HISTORY_FOREVER, default=keep): bool,
                     vol.Required(CONF_HISTORY_RETENTION_DAYS, default=days): vol.All(
                         vol.Coerce(int), vol.Range(min=1, max=MAX_HISTORY_RETENTION_DAYS)

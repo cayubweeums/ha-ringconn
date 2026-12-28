@@ -52,6 +52,26 @@ Bond, SM3 auth, and live telemetry were proven on Gen 3 `FR05.008` through a con
 
 The integration holds the Bluetooth link to the ring open (**Stay connected to the ring** in Configure, on by default), so vibrate, find and sync act without reconnecting. The **Connected** sensor shows whether the link is up. A ring that comes back into range is reconnected as soon as its broadcast is heard. Otherwise a dropped link is retried after 30 seconds, failed syncs after 1, 2, then every 5 minutes, and an adapter or proxy that connects but cannot pair is tried last. The link uses one connection slot, and its effect on ring battery life has not been measured; turn the option off to connect only when needed.
 
+## Step accuracy
+
+**Expect the step count to be low unless the ring stays in Bluetooth range of Home Assistant all day, including while you walk.** Treat it as a minimum, not a pedometer.
+
+The ring's live step counter covers only the current 15 minutes and then starts again from zero. Home Assistant builds the daily total by reading it just before each quarter hour while awake, so:
+
+- A quarter hour with the ring out of range, or with a failed sync, is missing from the total. A walk away from home can be missing entirely.
+- Steps taken between the last reading and the end of a quarter are not counted.
+- During the sleep window, or with **Sync steps while awake** off, syncs are further apart and more quarters are missed.
+- The ring's stored history can fill gaps if it hands over step records. Do not count on it: this has not been verified on real hardware.
+
+## Leaving history on the ring
+
+The ring hands over each history record once, and third-party testing ([OpenCircuit](https://github.com/perezjuanj/OpenCircuit) `docs/PROTOCOL.md`) found that syncing during the night can lose the night's sleep data. **Leave history on the ring** in Configure (off by default) stops the integration from fetching or acknowledging history. To try it for a night:
+
+1. Turn on **Debug mode** and **Leave history on the ring** before bed
+2. In the morning, with the ring in range, turn **Leave history on the ring** off; the integration reconnects and collects whatever the ring still holds
+
+While it is on, sleep, HRV and other history values do not update and **Measure and sync** takes no measurement. Steps and battery update only if the ring sends them on its own. Whether the ring keeps the whole night this way has not been verified on real hardware.
+
 ## Sync interval
 
 Home Assistant polls the ring every **15 minutes** by default. Each poll reads live telemetry and drains history. It does not start a live heart-rate or SpO2 measurement; use **Measure and sync** for that.

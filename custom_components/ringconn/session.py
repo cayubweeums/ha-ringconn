@@ -23,7 +23,6 @@ from .protocol import (
     CMD_LIVE_MODE,
     CMD_LIVE_POLL,
     CMD_SENSOR_TEMP,
-    CMD_STATUS_QUERY,
     COUNTER_EPOCH,
     CURSOR_EPOCH,
     LIVE_MODE_HR,
@@ -100,7 +99,9 @@ class RingConnSession:
         probe_settle_s: float = 2.5,
         probe_collect_s: float = 30.0,
         probe_workout_collect_s: float = 60.0,
+        leave_history: bool = False,
     ) -> None:
+        self._leave_history = leave_history
         self._client = client
         self._address = address
         self._persist_page = persist_page
@@ -196,7 +197,9 @@ class RingConnSession:
 
         Returns the telemetry if the ring answered with any.
         """
-        await self._write(command_frame(CMD_STATUS_QUERY))
+        # A temperature read only reads. Do not use 0xD0 here: it acknowledges
+        # the ring's event log.
+        await self._write(command_frame(CMD_SENSOR_TEMP))
         telemetry = None
         while (frame := await self._read(timeout=1.0)) is not None:
             if frame and frame[0] in (RECORD_10, RECORD_87) and response_ok(frame):
@@ -215,17 +218,23 @@ class RingConnSession:
             await self.send(command)
 
         live = {"heart_rate": None, "spo2": None}
-        if measure:
+        # Measuring starts with a fetch, which moves the history pointer.
+        if measure and not self._leave_history:
             await self._write(command_frame(CMD_FETCH))
             before = await self._collect_telemetry()
             # Nothing to measure from inside the case.
             if before is None or not before.get("in_case"):
                 live = await self._live_suite()
 
-        await self._write(command_frame(CMD_FETCH))
-        telemetry = await self._collect_telemetry()
-        if telemetry is None:
-            raise RuntimeError("RingConn sent no telemetry")
+        if self._leave_history:
+            # Only telemetry the ring pushes by itself is available without a
+            # fetch. Getting none is not a failed sync.
+            telemetry = await self.keepalive() or {}
+        else:
+            await self._write(command_frame(CMD_FETCH))
+            telemetry = await self._collect_telemetry()
+            if telemetry is None:
+                raise RuntimeError("RingConn sent no telemetry")
         ntc1: float | None = None
         ntc2: float | None = None
         await self._write(command_frame(CMD_SENSOR_TEMP))
@@ -237,7 +246,8 @@ class RingConnSession:
                 ntc2 = temps["ntc2"]
             except ValueError:
                 pass
-        await self._drain_history()
+        if not self._leave_history:
+            await self._drain_history()
         # Start a fresh list for the next sync on this connection.
         epochs, self._epochs = self._epochs, []
         last = _last_valid(epochs)
@@ -346,8 +356,6 @@ class RingConnSession:
 
     async def _live_suite(self) -> dict[str, int | None]:
         live: dict[str, int | None] = {"heart_rate": None, "spo2": None}
-        await self._write(command_frame(CMD_STATUS_QUERY))
-        await self._read(timeout=1.0)
         for mode, key in ((LIVE_MODE_HR, "heart_rate"), (LIVE_MODE_SPO2, "spo2")):
             await self._write(command_frame(CMD_LIVE_MODE, sub=mode))
             await self._expect(RECORD_86)
@@ -382,7 +390,9 @@ class RingConnSession:
         ack = persist_then_ack(frame, self._persist_page)
         if self._flush_pages is not None:
             await self._flush_pages()
-        await self._write(ack)
+        # A page the ring pushes by itself is still saved, just not ACKed.
+        if not self._leave_history:
+            await self._write(ack)
 
     async def _drain_history(self) -> None:
         now_cursor = int(__import__("time").time()) - CURSOR_EPOCH

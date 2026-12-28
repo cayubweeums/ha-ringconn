@@ -67,6 +67,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         step_sync: bool = True,
         keep_connected: bool = DEFAULT_KEEP_CONNECTED,
         retention_days: int | None = DEFAULT_HISTORY_RETENTION_DAYS,
+        leave_history: bool = False,
     ) -> None:
         super().__init__(
             hass,
@@ -121,6 +122,7 @@ class RingConnCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             on_change=self.async_update_listeners,
             on_drop=self._link_dropped,
             log=self.events,
+            leave_history=leave_history,
         )
 
     def async_start_keepalive(self) -> Callable[[], None]:
